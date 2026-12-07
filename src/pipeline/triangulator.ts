@@ -58,19 +58,24 @@ export function triangulateSignals(
       for (const memberIdx of sample) {
         simSum += cosineSimilarity(vec, vectors[memberIdx]);
       }
-      let sim = simSum / sample.length;
+      // Require meaningful semantic overlap before applying entity/industry boosts
+      const lexicalSim = simSum / sample.length;
+      let sim = lexicalSim;
 
-      // Exact incumbent match across different sources is a very strong triangulation link
+      const BROAD_GIANTS = new Set(["google", "amazon", "apple", "microsoft", "meta"]);
+      // Exact concrete incumbent match (e.g. QuickBooks, n8n, Stripe, Ford) across sources is a strong link
       if (
         atom.incumbentOrTool !== "None" &&
+        (!BROAD_GIANTS.has(atom.incumbentOrTool.toLowerCase()) || lexicalSim >= 0.08) &&
         cluster.atoms.some((m) => m.incumbentOrTool.toLowerCase() === atom.incumbentOrTool.toLowerCase())
       ) {
-        sim += 0.22;
+        sim += 0.2;
       }
 
       // Shared concrete industry + overlapping keyword boosts cross-pillar linkage
       const sharedKeyword = atom.keywords.some((k) => (cluster.keywordCounts.get(k) ?? 0) > 0);
       if (
+        lexicalSim >= 0.06 &&
         atom.industry !== "Cross-Industry / General" &&
         (cluster.industries.get(atom.industry) ?? 0) > 0 &&
         sharedKeyword

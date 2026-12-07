@@ -154,11 +154,12 @@ export function extractHeuristicAtom(raw: RawItemRecord): SignalAtomInput {
     if (scores[0][1] > 0) signalVector = scores[0][0];
   }
 
-  const classified = classifyIndustry(combined, raw.industryHint || "Cross-Industry / General");
-  const incumbent = detectIncumbent(combined, raw);
-  const persona = inferPersona(raw, classified.industry);
   const cleanTitle = raw.title.replace(/^\[[^\]]+\]\s*/, "").trim();
-  const keywords = extractKeywords(`${cleanTitle} ${cleanTitle} ${truncate(raw.body, 700)}`, 7);
+  const cleanBody = raw.body.replace(/^Breakout search trend\s+/i, "");
+  const classified = classifyIndustry(`${cleanTitle}. ${cleanBody}`, raw.industryHint || "Cross-Industry / General");
+  const incumbent = detectIncumbent(`${cleanTitle}. ${cleanBody}`, raw);
+  const persona = inferPersona(raw, classified.industry);
+  const keywords = extractKeywords(`${cleanTitle} ${cleanTitle} ${truncate(cleanBody, 700)}`, 7);
 
   const urgencyBase =
     2 +
