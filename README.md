@@ -1,0 +1,65 @@
+# 📡 Signal Radar
+
+**12-Pillar Real-Time Dynamic Context Aggregator, Signal Triangulator & AI Product Ideation Engine** built in TypeScript (`Node 22+`, built-in `node:sqlite`, Hono, Croner).
+
+Works **100% out of the box at $0/month with ZERO API keys** across **all 12 context pillars** and **every kind of business** (B2B SaaS, local trades/SMB, healthcare, fintech, e-commerce, real estate/construction, automotive/logistics, GovCon, hardware/IoT, creator/gaming, deep-tech).
+
+---
+
+## Why This Exists
+
+Asking an AI cold for a business idea produces generic clichés. Great opportunities sit where **four independent real-time vectors converge**:
+
+> **Active Pain** × **Willingness-to-Pay Proof** × **Timing / Trigger Event** × **New Capability Enabler**
+
+Signal Radar continuously harvests live data across 12 orthogonal pillars, extracts atomic structured signals, clusters them via TF-IDF + entity/industry graphs, scores **cross-pillar convergence**, checks launch saturation, and outputs ranked **Opportunity Dossiers** (auto-synthesized via any LLM or as ready-to-paste **Prompt Packs** at $0).
+
+---
+
+## Quick Start ($0, Zero Keys)
+
+```bash
+npm install
+npm run pipeline    # Collect live data across all 12 pillars -> extract -> triangulate -> build dossiers
+npm run dev         # Open interactive dashboard at http://localhost:3847
+```
+
+## CLI Commands
+
+- `npm run sources` — List all collectors, cost tiers, and configured status
+- `npm run collect` — Run live collectors (`--pillar=1_direct_pain` or `--collector=hn_algolia,cfpb_complaints`)
+- `npm run extract` — Extract structured signal atoms from raw items
+- `npm run triangulate` — Cluster and score cross-pillar convergence
+- `npm run synthesize` — Generate ranked Opportunity Dossiers & Prompt Packs
+- `npm run pipeline` — Full end-to-end run + Markdown export (`--notify` sends Discord/Slack/Telegram digest)
+- `npm run export` — Export latest dossiers to `exports/opportunities-YYYY-MM-DD.md`
+- `npm test` — Run Vitest test suite
+
+---
+
+## Optional Upgrades (Zero $30–$50 Subscriptions)
+
+Copy `.env.example` to `.env` and enable only what you want:
+
+### $0 Free Upgrades
+- **Auto AI Synthesis:** `GEMINI_API_KEY` (Google AI Studio free tier), `OPENROUTER_API_KEY` (free models), or local `OLLAMA_MODEL`
+- **Extra Free APIs:** `GITHUB_TOKEN`, `SAM_GOV_API_KEY`, `REGULATIONS_GOV_API_KEY`, `YOUTUBE_API_KEY`
+- **Free Push Digests:** `DISCORD_WEBHOOK_URL`, `SLACK_WEBHOOK_URL`, or `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`
+
+### Optional $1–$5 Pay-As-You-Go Power-Ups
+- `SERPER_API_KEY` — 2,500 free queries, then ~$1/1,000 (Canny/Reddit Google pain-dorks + live SERP saturation check)
+- `TWITTERAPI_IO_KEY` — ~$0.15 per 1,000 tweets (33× cheaper than X official API)
+- `EXA_API_KEY` — ~2,500 free Lite semantic searches/month
+
+---
+
+## Easy Deployment (Docker / Railway / Fly.io / Render / VPS)
+
+Zero external databases needed (uses Node 22's built-in `node:sqlite` with WAL mode on a persistent volume):
+
+```bash
+docker build -t signal-radar .
+docker run -p 3847:3847 -v $(pwd)/data:/app/data --env-file .env signal-radar
+```
+
+See [docs/dynamic-context-atlas.md](docs/dynamic-context-atlas.md) and [docs/sources-catalog.json](docs/sources-catalog.json) for the full research catalog.
