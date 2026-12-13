@@ -15,6 +15,11 @@ const LLM_SYNTH_CONCURRENCY = 3;
 export interface SynthesizeOptions {
   topClusters?: number;
   forceDossierPack?: boolean;
+  /** Synthesize only this slice of top clusters (used by durable Cloudflare Workflow steps). */
+  clusterOffset?: number;
+  clusterCount?: number;
+  /** Whether to wipe existing opportunities before saving (default true for full runs). */
+  replaceExisting?: boolean;
 }
 
 export interface SynthesizeResult {
@@ -50,10 +55,13 @@ export async function synthesizeOpportunitiesDetailed(
     fallbackCount: 0,
     warnings: [],
   };
-  const clusters = repo.listClusters(options.topClusters ?? 10, true);
+  const allClusters = await repo.listClusters(options.topClusters ?? 10, true);
+  const start = options.clusterOffset ?? 0;
+  const end = options.clusterCount !== undefined ? start + options.clusterCount : allClusters.length;
+  const clusters = allClusters.slice(start, end);
   if (clusters.length === 0) return result;
 
-  const saturationAtoms = repo.listSignalAtoms({ vector: "market_saturation", limit: 120 });
+  const saturationAtoms = await repo.listSignalAtoms({ vector: "market_saturation", limit: 120 });
   const eligible = clusters.filter((c) => (c.atoms?.length ?? 0) > 0);
   let budgetExhausted = false;
   let budgetWarned = false;
@@ -99,7 +107,7 @@ export async function synthesizeOpportunitiesDetailed(
   if (useLlm && result.fallbackCount > 0) {
     result.mode = result.llmCount > 0 ? "mixed" : "dossier_pack";
   }
-  result.opportunities = repo.saveOpportunities(dossiers, true);
+  result.opportunities = await repo.saveOpportunities(dossiers, options.replaceExisting ?? true);
   return result;
 }
 

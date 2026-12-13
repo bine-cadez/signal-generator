@@ -71,14 +71,14 @@ export async function runCollectors(
         durationMs: Date.now() - start,
         message: `Requires env: ${(collector.descriptor.requiredEnv ?? []).join(", ")}`,
       };
-      repo.logCollectorRun(result);
+      await repo.logCollectorRun(result);
       options.onResult?.(result);
       return result;
     }
 
     try {
       const items = await collector.collect({ config, repo, maxItems });
-      const inserted = repo.insertRawItems(items);
+      const inserted = await repo.insertRawItems(items);
       const result: CollectorRunResult = {
         collectorId: collector.descriptor.id,
         pillar: collector.descriptor.pillar,
@@ -87,7 +87,7 @@ export async function runCollectors(
         inserted,
         durationMs: Date.now() - start,
       };
-      repo.logCollectorRun(result);
+      await repo.logCollectorRun(result);
       options.onResult?.(result);
       return result;
     } catch (error) {
@@ -100,7 +100,7 @@ export async function runCollectors(
         durationMs: Date.now() - start,
         message: error instanceof Error ? error.message.slice(0, 220) : String(error),
       };
-      repo.logCollectorRun(result);
+      await repo.logCollectorRun(result);
       options.onResult?.(result);
       return result;
     }

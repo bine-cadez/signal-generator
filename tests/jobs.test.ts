@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig, type AppConfig } from "../src/config.js";
-import { openDatabase } from "../src/db/client.js";
+import { createSqliteDriver, openDatabase } from "../src/db/client.js";
 import { SignalRepository } from "../src/db/repository.js";
 import { createApp, type JobState } from "../src/server/app.js";
 
@@ -12,7 +12,7 @@ interface JobsResponse {
 
 function makeApp(overrides: Partial<AppConfig> = {}) {
   const db = openDatabase(":memory:");
-  const repo = new SignalRepository(db);
+  const repo = new SignalRepository(createSqliteDriver(db));
   const config: AppConfig = {
     ...loadConfig(),
     llmProvider: "none",
@@ -62,7 +62,7 @@ describe("Async background jobs", () => {
       llmExtractMode: "auto",
       maxLlmCallsPerRun: 10,
     });
-    repo.insertRawItems([
+    await repo.insertRawItems([
       {
         source: "reddit_arctic_shift",
         externalId: "j1",
@@ -102,7 +102,7 @@ describe("Async background jobs", () => {
     const overview = (await (await app.request("/api/overview")).json()) as { currentJob: unknown; lastJob: JobState };
     expect(overview.currentJob).toBeNull();
     expect(overview.lastJob.id).toBe(accepted.job.id);
-    expect(repo.getOverviewStats().totals.signalAtoms).toBe(1);
+    expect((await repo.getOverviewStats()).totals.signalAtoms).toBe(1);
   });
 
   it("runs the full pipeline asynchronously through every phase", async () => {
@@ -146,7 +146,7 @@ describe("Async background jobs", () => {
   it("marks failed jobs with status=failed and an error message", async () => {
     const { app, repo } = makeApp();
     // Force a failure inside the job by breaking the repository method extraction relies on
-    repo.getUnprocessedRawItems = () => {
+    repo.getUnprocessedRawItems = async () => {
       throw new Error("database is locked");
     };
     const res = await postJson(app, "/api/run/analyze");

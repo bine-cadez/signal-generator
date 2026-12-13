@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite";
 import type {
   CollectorRunRecord,
   CollectorRunResult,
@@ -12,142 +11,151 @@ import type {
   TriangulatedCluster,
   WatchTarget,
 } from "../types.js";
+import type { SqlDriver, SqlParam, SqlStatement } from "./driver.js";
+
+export type StoredJobKind = "collect" | "analyze" | "pipeline" | "cron_pipeline";
+export type StoredJobStatus = "running" | "completed" | "failed";
+export type StoredJobPhase = "queued" | "collecting" | "extracting" | "triangulating" | "synthesizing" | "done";
+
+export interface StoredJobRecord {
+  id: string;
+  kind: StoredJobKind;
+  status: StoredJobStatus;
+  phase: StoredJobPhase;
+  startedAt: string;
+  finishedAt: string | null;
+  summary: string | null;
+  error: string | null;
+  report: unknown;
+  workflowId?: string | null;
+}
 
 export class SignalRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: SqlDriver) {}
 
-  insertRawItems(items: RawItemInput[]): number {
+  async insertRawItems(items: RawItemInput[]): Promise<number> {
     if (items.length === 0) return 0;
-    const stmt = this.db.prepare(`
+    const sql = `
       INSERT OR IGNORE INTO raw_items (
         source, external_id, pillar, default_vectors, title, body, url,
         author, published_at, engagement_score, industry_hint, metadata_json
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    let inserted = 0;
-    this.db.exec("BEGIN");
-    try {
-      for (const item of items) {
-        const res = stmt.run(
-          item.source,
-          item.externalId,
-          item.pillar,
-          JSON.stringify(item.defaultVectors),
-          item.title.slice(0, 600),
-          item.body.slice(0, 8000),
-          item.url,
-          item.author ?? null,
-          item.publishedAt ?? new Date().toISOString(),
-          item.engagementScore ?? 0,
-          item.industryHint ?? null,
-          JSON.stringify(item.metadata ?? {}),
-        );
-        if (Number(res.changes) > 0) inserted++;
-      }
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
-    return inserted;
+    `;
+    const statements: SqlStatement[] = items.map((item) => ({
+      sql,
+      params: [
+        item.source,
+        item.externalId,
+        item.pillar,
+        JSON.stringify(item.defaultVectors),
+        item.title.slice(0, 600),
+        item.body.slice(0, 8000),
+        item.url,
+        item.author ?? null,
+        item.publishedAt ?? new Date().toISOString(),
+        item.engagementScore ?? 0,
+        item.industryHint ?? null,
+        JSON.stringify(item.metadata ?? {}),
+      ],
+    }));
+    const results = await this.db.batch(statements);
+    return results.reduce((sum, r) => sum + (r.changes > 0 ? 1 : 0), 0);
   }
 
-  getUnprocessedRawItems(limit = 300): RawItemRecord[] {
-    const rows = this.db
-      .prepare(`
-        SELECT * FROM raw_items
-        WHERE processed = 0
-        ORDER BY engagement_score DESC, collected_at DESC
-        LIMIT ?
-      `)
-      .all(limit) as Record<string, unknown>[];
+  async getUnprocessedRawItems(limit = 300): Promise<RawItemRecord[]> {
+    const rows = await this.db.all<Record<string, unknown>>(
+      `SELECT * FROM raw_items
+       WHERE processed = 0
+       ORDER BY engagement_score DESC, collected_at DESC
+       LIMIT ?`,
+      [limit],
+    );
     return rows.map(mapRawItem);
   }
 
   /**
-   * Re-queue raw items whose atoms were extracted heuristically so the next extraction run can upgrade
-   * them to LLM atoms (signal_atoms upserts on raw_item_id, so the old heuristic atom is replaced).
-   * Returns the number of raw items re-queued.
+   * Mark raw items whose current atom was extracted heuristically as unprocessed again so they can
+   * be upgraded to LLM atoms on demand (`npm run extract -- --reextract-heuristic`).
    */
-  requeueHeuristicAtomsForReextract(limit?: number): number {
-    const res = this.db
-      .prepare(`
-        UPDATE raw_items SET processed = 0
-        WHERE id IN (
-          SELECT raw_item_id FROM signal_atoms
-          WHERE extraction_mode = 'heuristic'
-          ORDER BY id DESC
-          LIMIT ?
-        )
-      `)
-      .run(limit ?? -1);
-    return Number(res.changes ?? 0);
-  }
-
-  markRawItemsProcessed(ids: number[]): void {
-    if (ids.length === 0) return;
-    const stmt = this.db.prepare("UPDATE raw_items SET processed = 1 WHERE id = ?");
-    this.db.exec("BEGIN");
-    try {
-      for (const id of ids) stmt.run(id);
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
+  async requeueHeuristicAtomsForReextract(limit?: number): Promise<number> {
+    if (limit !== undefined) {
+      const res = await this.db.run(
+        `UPDATE raw_items
+         SET processed = 0
+         WHERE id IN (
+           SELECT r.id
+           FROM raw_items r
+           INNER JOIN signal_atoms a ON a.raw_item_id = r.id
+           WHERE a.extraction_mode = 'heuristic' AND r.processed = 1
+           ORDER BY r.engagement_score DESC, r.collected_at DESC
+           LIMIT ?
+         )`,
+        [Math.max(1, Math.floor(limit))],
+      );
+      return res.changes;
     }
+    const res = await this.db.run(
+      `UPDATE raw_items
+       SET processed = 0
+       WHERE processed = 1
+         AND id IN (SELECT raw_item_id FROM signal_atoms WHERE extraction_mode = 'heuristic')`,
+    );
+    return res.changes;
   }
 
-  upsertSignalAtoms(atoms: SignalAtomInput[]): number {
+  async markRawItemsProcessed(ids: number[]): Promise<void> {
+    if (ids.length === 0) return;
+    await this.db.batch(
+      ids.map((id) => ({
+        sql: "UPDATE raw_items SET processed = 1 WHERE id = ?",
+        params: [id],
+      })),
+    );
+  }
+
+  async upsertSignalAtoms(atoms: SignalAtomInput[]): Promise<number> {
     if (atoms.length === 0) return 0;
-    const stmt = this.db.prepare(`
+    const sql = `
       INSERT OR REPLACE INTO signal_atoms (
         raw_item_id, source, pillar, signal_vector, summary, quote_evidence,
         persona_icp, industry, business_model_fit, incumbent_or_tool,
         keywords_json, urgency_score, confidence, source_url, published_at, extraction_mode
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    let count = 0;
-    this.db.exec("BEGIN");
-    try {
-      for (const a of atoms) {
-        stmt.run(
-          a.rawItemId,
-          a.source,
-          a.pillar,
-          a.signalVector,
-          a.summary,
-          a.quoteEvidence,
-          a.personaIcp,
-          a.industry,
-          a.businessModelFit,
-          a.incumbentOrTool,
-          JSON.stringify(a.keywords),
-          Math.max(1, Math.min(5, Math.round(a.urgencyScore))),
-          Math.max(0, Math.min(1, a.confidence)),
-          a.sourceUrl,
-          a.publishedAt,
-          a.extractionMode,
-        );
-        count++;
-      }
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
-    return count;
+    `;
+    const statements: SqlStatement[] = atoms.map((a) => ({
+      sql,
+      params: [
+        a.rawItemId,
+        a.source,
+        a.pillar,
+        a.signalVector,
+        a.summary,
+        a.quoteEvidence,
+        a.personaIcp,
+        a.industry,
+        a.businessModelFit,
+        a.incumbentOrTool,
+        JSON.stringify(a.keywords),
+        Math.max(1, Math.min(5, Math.round(a.urgencyScore))),
+        Math.max(0, Math.min(1, a.confidence)),
+        a.sourceUrl,
+        a.publishedAt,
+        a.extractionMode,
+      ],
+    }));
+    await this.db.batch(statements);
+    return atoms.length;
   }
 
-  listSignalAtoms(filters?: {
+  async listSignalAtoms(filters?: {
     pillar?: string;
     vector?: string;
     industry?: string;
     q?: string;
     limit?: number;
-  }): SignalAtomRecord[] {
+  }): Promise<SignalAtomRecord[]> {
     const clauses: string[] = [];
-    const params: (string | number)[] = [];
+    const params: SqlParam[] = [];
 
     if (filters?.pillar) {
       clauses.push("pillar = ?");
@@ -171,40 +179,46 @@ export class SignalRepository {
     const limit = filters?.limit ?? 250;
     params.push(limit);
 
-    const rows = this.db
-      .prepare(`
-        SELECT * FROM signal_atoms
-        ${where}
-        ORDER BY urgency_score DESC, created_at DESC
-        LIMIT ?
-      `)
-      .all(...params) as Record<string, unknown>[];
+    const rows = await this.db.all<Record<string, unknown>>(
+      `SELECT * FROM signal_atoms
+       ${where}
+       ORDER BY urgency_score DESC, created_at DESC
+       LIMIT ?`,
+      params,
+    );
     return rows.map(mapAtom);
   }
 
-  getAtomsByIds(ids: number[]): SignalAtomRecord[] {
+  async getAtomsByIds(ids: number[]): Promise<SignalAtomRecord[]> {
     if (ids.length === 0) return [];
-    const placeholders = ids.map(() => "?").join(",");
-    const rows = this.db
-      .prepare(`SELECT * FROM signal_atoms WHERE id IN (${placeholders})`)
-      .all(...ids) as Record<string, unknown>[];
-    return rows.map(mapAtom);
+    const results: SignalAtomRecord[] = [];
+    // Chunk below D1's 100 bound-parameter limit per statement
+    for (let i = 0; i < ids.length; i += 80) {
+      const slice = ids.slice(i, i + 80);
+      const placeholders = slice.map(() => "?").join(",");
+      const rows = await this.db.all<Record<string, unknown>>(
+        `SELECT * FROM signal_atoms WHERE id IN (${placeholders})`,
+        slice,
+      );
+      results.push(...rows.map(mapAtom));
+    }
+    return results;
   }
 
-  replaceClusters(
+  async replaceClusters(
     clusters: Array<Omit<TriangulatedCluster, "id" | "createdAt" | "updatedAt" | "atoms">>,
-  ): TriangulatedCluster[] {
-    this.db.exec("BEGIN");
-    try {
-      this.db.exec("DELETE FROM clusters");
-      const stmt = this.db.prepare(`
-        INSERT INTO clusters (
-          slug, title, theme_summary, industries_json, pillars_json, vectors_json,
-          pillar_count, vector_count, atom_count, triangulation_score, top_keywords_json, atom_ids_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const c of clusters) {
-        stmt.run(
+  ): Promise<TriangulatedCluster[]> {
+    const statements: SqlStatement[] = [{ sql: "DELETE FROM clusters" }];
+    const insertSql = `
+      INSERT INTO clusters (
+        slug, title, theme_summary, industries_json, pillars_json, vectors_json,
+        pillar_count, vector_count, atom_count, triangulation_score, top_keywords_json, atom_ids_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `;
+    for (const c of clusters) {
+      statements.push({
+        sql: insertSql,
+        params: [
           c.slug,
           c.title,
           c.themeSummary,
@@ -217,49 +231,52 @@ export class SignalRepository {
           c.triangulationScore,
           JSON.stringify(c.topKeywords),
           JSON.stringify(c.atomIds),
-        );
-      }
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
+        ],
+      });
     }
+    await this.db.batch(statements);
     return this.listClusters(50);
   }
 
-  listClusters(limit = 30, includeAtoms = false): TriangulatedCluster[] {
-    const rows = this.db
-      .prepare("SELECT * FROM clusters ORDER BY triangulation_score DESC, atom_count DESC LIMIT ?")
-      .all(limit) as Record<string, unknown>[];
-    return rows.map((row) => {
-      const cluster = mapCluster(row);
-      if (includeAtoms) {
-        cluster.atoms = this.getAtomsByIds(cluster.atomIds);
-      }
-      return cluster;
-    });
+  async listClusters(limit = 30, includeAtoms = false): Promise<TriangulatedCluster[]> {
+    const rows = await this.db.all<Record<string, unknown>>(
+      "SELECT * FROM clusters ORDER BY triangulation_score DESC, atom_count DESC LIMIT ?",
+      [limit],
+    );
+    const clusters = rows.map(mapCluster);
+    if (!includeAtoms || clusters.length === 0) return clusters;
+
+    // Fetch all referenced atoms in bulk instead of N+1 queries (big win on D1)
+    const uniqueIds = [...new Set(clusters.flatMap((c) => c.atomIds))];
+    const allAtoms = await this.getAtomsByIds(uniqueIds);
+    const byId = new Map(allAtoms.map((a) => [a.id, a]));
+    for (const cluster of clusters) {
+      cluster.atoms = cluster.atomIds.map((id) => byId.get(id)).filter((a): a is SignalAtomRecord => Boolean(a));
+    }
+    return clusters;
   }
 
-  saveOpportunities(
+  async saveOpportunities(
     dossiers: Array<Omit<OpportunityDossier, "id" | "createdAt">>,
     replaceExisting = true,
-  ): OpportunityDossier[] {
-    this.db.exec("BEGIN");
-    try {
-      if (replaceExisting) {
-        this.db.exec("DELETE FROM opportunities");
-      }
-      const stmt = this.db.prepare(`
-        INSERT INTO opportunities (
-          cluster_id, title, business_type, one_liner, problem_thesis,
-          why_now_trigger, willingness_to_pay_proof, target_customer,
-          proposed_wedge_mvp, monetization_model, distribution_channel,
-          saturation_check, devils_advocate_risks_json, evidence_links_json,
-          conviction_score, synthesis_mode, prompt_pack
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const d of dossiers) {
-        stmt.run(
+  ): Promise<OpportunityDossier[]> {
+    const statements: SqlStatement[] = [];
+    if (replaceExisting) {
+      statements.push({ sql: "DELETE FROM opportunities" });
+    }
+    const insertSql = `
+      INSERT INTO opportunities (
+        cluster_id, title, business_type, one_liner, problem_thesis,
+        why_now_trigger, willingness_to_pay_proof, target_customer,
+        proposed_wedge_mvp, monetization_model, distribution_channel,
+        saturation_check, devils_advocate_risks_json, evidence_links_json,
+        conviction_score, synthesis_mode, prompt_pack
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `;
+    for (const d of dossiers) {
+      statements.push({
+        sql: insertSql,
+        params: [
           d.clusterId,
           d.title,
           d.businessType,
@@ -277,30 +294,28 @@ export class SignalRepository {
           Math.max(0, Math.min(100, Math.round(d.convictionScore))),
           d.synthesisMode,
           d.promptPack,
-        );
-      }
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
+        ],
+      });
+    }
+    if (statements.length > 0) {
+      await this.db.batch(statements);
     }
     return this.listOpportunities(50);
   }
 
-  listOpportunities(limit = 30): OpportunityDossier[] {
-    const rows = this.db
-      .prepare("SELECT * FROM opportunities ORDER BY conviction_score DESC, created_at DESC LIMIT ?")
-      .all(limit) as Record<string, unknown>[];
+  async listOpportunities(limit = 30): Promise<OpportunityDossier[]> {
+    const rows = await this.db.all<Record<string, unknown>>(
+      "SELECT * FROM opportunities ORDER BY conviction_score DESC, created_at DESC LIMIT ?",
+      [limit],
+    );
     return rows.map(mapOpportunity);
   }
 
-  logCollectorRun(run: CollectorRunResult): void {
-    this.db
-      .prepare(`
-        INSERT INTO collector_runs (collector_id, pillar, status, fetched, inserted, duration_ms, message)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `)
-      .run(
+  async logCollectorRun(run: CollectorRunResult): Promise<void> {
+    await this.db.run(
+      `INSERT INTO collector_runs (collector_id, pillar, status, fetched, inserted, duration_ms, message)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
         run.collectorId,
         run.pillar,
         run.status,
@@ -308,21 +323,20 @@ export class SignalRepository {
         run.inserted,
         run.durationMs,
         run.message ?? null,
-      );
+      ],
+    );
   }
 
-  getLatestCollectorRuns(): CollectorRunRecord[] {
-    const rows = this.db
-      .prepare(`
-        SELECT r.* FROM collector_runs r
-        INNER JOIN (
-          SELECT collector_id, MAX(id) AS max_id
-          FROM collector_runs
-          GROUP BY collector_id
-        ) latest ON r.id = latest.max_id
-        ORDER BY r.pillar ASC, r.collector_id ASC
-      `)
-      .all() as Record<string, unknown>[];
+  async getLatestCollectorRuns(): Promise<CollectorRunRecord[]> {
+    const rows = await this.db.all<Record<string, unknown>>(
+      `SELECT r.* FROM collector_runs r
+       INNER JOIN (
+         SELECT collector_id, MAX(id) AS max_id
+         FROM collector_runs
+         GROUP BY collector_id
+       ) latest ON r.id = latest.max_id
+       ORDER BY r.pillar ASC, r.collector_id ASC`,
+    );
     return rows.map((r) => ({
       id: Number(r.id),
       collectorId: String(r.collector_id),
@@ -336,85 +350,173 @@ export class SignalRepository {
     }));
   }
 
-  ensureWatchTargets(defaults: Array<{ kind: WatchTarget["kind"]; label: string; target: string }>): void {
-    const stmt = this.db.prepare(
-      "INSERT OR IGNORE INTO watch_targets (kind, label, target, enabled) VALUES (?, ?, ?, 1)",
+  async ensureWatchTargets(defaults: Array<{ kind: WatchTarget["kind"]; label: string; target: string }>): Promise<void> {
+    if (defaults.length === 0) return;
+    await this.db.batch(
+      defaults.map((d) => ({
+        sql: "INSERT OR IGNORE INTO watch_targets (kind, label, target, enabled) VALUES (?, ?, ?, 1)",
+        params: [d.kind, d.label, d.target],
+      })),
     );
-    for (const d of defaults) {
-      stmt.run(d.kind, d.label, d.target);
-    }
   }
 
-  listWatchTargets(kind?: WatchTarget["kind"]): WatchTarget[] {
+  async listWatchTargets(kind?: WatchTarget["kind"]): Promise<WatchTarget[]> {
     const rows = kind
-      ? (this.db.prepare("SELECT * FROM watch_targets WHERE kind = ? AND enabled = 1 ORDER BY id ASC").all(kind) as Record<string, unknown>[])
-      : (this.db.prepare("SELECT * FROM watch_targets ORDER BY kind ASC, id ASC").all() as Record<string, unknown>[]);
+      ? await this.db.all<Record<string, unknown>>(
+          "SELECT * FROM watch_targets WHERE kind = ? AND enabled = 1 ORDER BY id ASC",
+          [kind],
+        )
+      : await this.db.all<Record<string, unknown>>("SELECT * FROM watch_targets ORDER BY kind ASC, id ASC");
     return rows.map(mapWatchTarget);
   }
 
-  addWatchTarget(kind: WatchTarget["kind"], label: string, target: string): WatchTarget {
-    this.db
-      .prepare("INSERT OR REPLACE INTO watch_targets (kind, label, target, enabled) VALUES (?, ?, ?, 1)")
-      .run(kind, label, target);
-    const row = this.db
-      .prepare("SELECT * FROM watch_targets WHERE target = ?")
-      .get(target) as Record<string, unknown>;
-    return mapWatchTarget(row);
-  }
-
-  deleteWatchTarget(id: number): boolean {
-    const res = this.db.prepare("DELETE FROM watch_targets WHERE id = ?").run(id);
-    return Number(res.changes) > 0;
-  }
-
-  updateWatchSnapshot(id: number, hash: string, snapshot: string): void {
-    this.db
-      .prepare(`
-        UPDATE watch_targets
-        SET last_hash = ?, last_snapshot = ?, last_checked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-        WHERE id = ?
-      `)
-      .run(hash, snapshot.slice(0, 6000), id);
-  }
-
-  getOverviewStats() {
-    const totalRaw = Number((this.db.prepare("SELECT COUNT(*) AS c FROM raw_items").get() as { c: number }).c);
-    const unprocessedRaw = Number(
-      (this.db.prepare("SELECT COUNT(*) AS c FROM raw_items WHERE processed = 0").get() as { c: number }).c,
+  async addWatchTarget(kind: WatchTarget["kind"], label: string, target: string): Promise<WatchTarget> {
+    await this.db.run(
+      "INSERT OR REPLACE INTO watch_targets (kind, label, target, enabled) VALUES (?, ?, ?, 1)",
+      [kind, label, target],
     );
-    const totalAtoms = Number((this.db.prepare("SELECT COUNT(*) AS c FROM signal_atoms").get() as { c: number }).c);
-    const totalClusters = Number((this.db.prepare("SELECT COUNT(*) AS c FROM clusters").get() as { c: number }).c);
-    const totalOpportunities = Number(
-      (this.db.prepare("SELECT COUNT(*) AS c FROM opportunities").get() as { c: number }).c,
+    const row = await this.db.get<Record<string, unknown>>(
+      "SELECT * FROM watch_targets WHERE target = ?",
+      [target],
     );
+    return mapWatchTarget(row!);
+  }
 
-    const byPillar = this.db
-      .prepare("SELECT pillar, COUNT(*) AS count FROM raw_items GROUP BY pillar ORDER BY pillar ASC")
-      .all() as Array<{ pillar: PillarId; count: number }>;
+  async deleteWatchTarget(id: number): Promise<boolean> {
+    const res = await this.db.run("DELETE FROM watch_targets WHERE id = ?", [id]);
+    return res.changes > 0;
+  }
 
-    const byVector = this.db
-      .prepare("SELECT signal_vector AS vector, COUNT(*) AS count FROM signal_atoms GROUP BY signal_vector")
-      .all() as Array<{ vector: SignalVector; count: number }>;
+  async updateWatchSnapshot(id: number, hash: string, snapshot: string): Promise<void> {
+    await this.db.run(
+      `UPDATE watch_targets
+       SET last_hash = ?, last_snapshot = ?, last_checked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id = ?`,
+      [hash, snapshot.slice(0, 6000), id],
+    );
+  }
 
-    const byIndustry = this.db
-      .prepare(
+  // ---------------------------------------------------------------------------
+  // Durable pipeline job tracking (shared across Cloudflare Workers & Node)
+  // ---------------------------------------------------------------------------
+
+  async createJob(job: StoredJobRecord): Promise<StoredJobRecord> {
+    await this.db.run(
+      `INSERT INTO pipeline_jobs (
+        id, kind, status, phase, started_at, finished_at, summary, error, report_json, workflow_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        job.id,
+        job.kind,
+        job.status,
+        job.phase,
+        job.startedAt,
+        job.finishedAt,
+        job.summary,
+        job.error,
+        job.report !== null && job.report !== undefined ? JSON.stringify(job.report) : null,
+        job.workflowId ?? null,
+      ],
+    );
+    return { ...job };
+  }
+
+  async updateJob(
+    id: string,
+    patch: Partial<Pick<StoredJobRecord, "status" | "phase" | "finishedAt" | "summary" | "error" | "report" | "workflowId">>,
+  ): Promise<void> {
+    const sets: string[] = ["updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"];
+    const params: SqlParam[] = [];
+    if (patch.status !== undefined) {
+      sets.push("status = ?");
+      params.push(patch.status);
+    }
+    if (patch.phase !== undefined) {
+      sets.push("phase = ?");
+      params.push(patch.phase);
+    }
+    if (patch.finishedAt !== undefined) {
+      sets.push("finished_at = ?");
+      params.push(patch.finishedAt);
+    }
+    if (patch.summary !== undefined) {
+      sets.push("summary = ?");
+      params.push(patch.summary);
+    }
+    if (patch.error !== undefined) {
+      sets.push("error = ?");
+      params.push(patch.error);
+    }
+    if (patch.report !== undefined) {
+      sets.push("report_json = ?");
+      params.push(patch.report !== null ? JSON.stringify(patch.report) : null);
+    }
+    if (patch.workflowId !== undefined) {
+      sets.push("workflow_id = ?");
+      params.push(patch.workflowId);
+    }
+    params.push(id);
+    await this.db.run(`UPDATE pipeline_jobs SET ${sets.join(", ")} WHERE id = ?`, params);
+  }
+
+  async getJob(id: string): Promise<StoredJobRecord | undefined> {
+    const row = await this.db.get<Record<string, unknown>>("SELECT * FROM pipeline_jobs WHERE id = ?", [id]);
+    return row ? mapJob(row) : undefined;
+  }
+
+  async getJobSnapshot(): Promise<{ currentJob: StoredJobRecord | null; lastJob: StoredJobRecord | null }> {
+    const [runningRow, finishedRow] = await Promise.all([
+      this.db.get<Record<string, unknown>>(
+        "SELECT * FROM pipeline_jobs WHERE status = 'running' ORDER BY started_at DESC LIMIT 1",
+      ),
+      this.db.get<Record<string, unknown>>(
+        "SELECT * FROM pipeline_jobs WHERE status IN ('completed', 'failed') ORDER BY COALESCE(finished_at, started_at) DESC LIMIT 1",
+      ),
+    ]);
+    return {
+      currentJob: runningRow ? mapJob(runningRow) : null,
+      lastJob: finishedRow ? mapJob(finishedRow) : null,
+    };
+  }
+
+  async getOverviewStats() {
+    const [
+      totalRawRow,
+      unprocessedRawRow,
+      totalAtomsRow,
+      totalClustersRow,
+      totalOpportunitiesRow,
+      byPillar,
+      byVector,
+      byIndustry,
+      recentSources,
+    ] = await Promise.all([
+      this.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM raw_items"),
+      this.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM raw_items WHERE processed = 0"),
+      this.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM signal_atoms"),
+      this.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM clusters"),
+      this.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM opportunities"),
+      this.db.all<{ pillar: PillarId; count: number }>(
+        "SELECT pillar, COUNT(*) AS count FROM raw_items GROUP BY pillar ORDER BY pillar ASC",
+      ),
+      this.db.all<{ vector: SignalVector; count: number }>(
+        "SELECT signal_vector AS vector, COUNT(*) AS count FROM signal_atoms GROUP BY signal_vector",
+      ),
+      this.db.all<{ industry: string; count: number }>(
         "SELECT industry, COUNT(*) AS count FROM signal_atoms GROUP BY industry ORDER BY count DESC LIMIT 15",
-      )
-      .all() as Array<{ industry: string; count: number }>;
-
-    const recentSources = this.db
-      .prepare(
+      ),
+      this.db.all<{ source: string; pillar: PillarId; count: number; last_collected: string }>(
         "SELECT source, pillar, COUNT(*) AS count, MAX(collected_at) AS last_collected FROM raw_items GROUP BY source, pillar ORDER BY count DESC",
-      )
-      .all() as Array<{ source: string; pillar: PillarId; count: number; last_collected: string }>;
+      ),
+    ]);
 
     return {
       totals: {
-        rawItems: totalRaw,
-        unprocessedRaw,
-        signalAtoms: totalAtoms,
-        clusters: totalClusters,
-        opportunities: totalOpportunities,
+        rawItems: Number(totalRawRow?.c ?? 0),
+        unprocessedRaw: Number(unprocessedRawRow?.c ?? 0),
+        signalAtoms: Number(totalAtomsRow?.c ?? 0),
+        clusters: Number(totalClustersRow?.c ?? 0),
+        opportunities: Number(totalOpportunitiesRow?.c ?? 0),
         activePillars: byPillar.length,
       },
       byPillar,
@@ -518,9 +620,32 @@ function mapWatchTarget(r: Record<string, unknown>): WatchTarget {
     kind: String(r.kind) as WatchTarget["kind"],
     label: String(r.label),
     target: String(r.target),
-    lastHash: r.last_hash ? String(r.last_hash) : null,
-    lastSnapshot: r.last_snapshot ? String(r.last_snapshot) : null,
-    lastCheckedAt: r.last_checked_at ? String(r.last_checked_at) : null,
+    lastHash: r.last_hash ? String(r.last_hash) : undefined,
+    lastSnapshot: r.last_snapshot ? String(r.last_snapshot) : undefined,
+    lastCheckedAt: r.last_checked_at ? String(r.last_checked_at) : undefined,
     enabled: Number(r.enabled) === 1,
+  };
+}
+
+function mapJob(r: Record<string, unknown>): StoredJobRecord {
+  let report: unknown = null;
+  if (r.report_json) {
+    try {
+      report = JSON.parse(String(r.report_json));
+    } catch {
+      report = null;
+    }
+  }
+  return {
+    id: String(r.id),
+    kind: String(r.kind) as StoredJobKind,
+    status: String(r.status) as StoredJobStatus,
+    phase: String(r.phase) as StoredJobPhase,
+    startedAt: String(r.started_at),
+    finishedAt: r.finished_at ? String(r.finished_at) : null,
+    summary: r.summary ? String(r.summary) : null,
+    error: r.error ? String(r.error) : null,
+    report,
+    workflowId: r.workflow_id ? String(r.workflow_id) : null,
   };
 }

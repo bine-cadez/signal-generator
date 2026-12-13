@@ -1,16 +1,23 @@
+import "dotenv/config";
+import path from "node:path";
 import { serve } from "@hono/node-server";
 import { Cron } from "croner";
 import { loadConfig } from "../config.js";
-import { openDatabase } from "../db/client.js";
+import { createSqliteDriver, openDatabase } from "../db/client.js";
 import { SignalRepository } from "../db/repository.js";
+import { writeOpportunitiesMarkdownFile } from "../utils/export-file.js";
 import { createApp } from "./app.js";
 
 const SHUTDOWN_GRACE_MS = Number(process.env.SHUTDOWN_GRACE_MS || 10_000);
 
 const config = loadConfig();
-const db = openDatabase(config.dbPath);
-const repo = new SignalRepository(db);
-const { app, state, launchJob } = createApp(config, repo);
+const resolvedDbPath = path.resolve(config.dbPath);
+const db = openDatabase(resolvedDbPath);
+const repo = new SignalRepository(createSqliteDriver(db));
+const { app, state, launchJob } = createApp(config, repo, {
+  writeExportFile: writeOpportunitiesMarkdownFile,
+  runtime: "node",
+});
 
 let cronJob: Cron | null = null;
 if (config.enableCron) {
@@ -29,10 +36,9 @@ if (config.enableCron) {
 }
 
 // Unset HOST → Node's default (all interfaces; dual-stack "::" which also accepts IPv4 on Linux).
-// That works in Docker and on IPv6-only private networks (Fly.io / Railway). Set HOST=0.0.0.0 to force IPv4.
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   console.log(`📡 Signal Radar running at http://localhost:${info.port}`);
-  console.log(`   DB: ${config.dbPath}`);
+  console.log(`   DB: ${resolvedDbPath}`);
   console.log(
     `   LLM: ${config.llmProvider} (extract: ${config.llmExtractMode === "heuristic" ? "heuristic" : config.llmExtractModel}, synth: ${config.llmSynthModel}, max ${config.maxLlmCallsPerRun} calls/run)`,
   );

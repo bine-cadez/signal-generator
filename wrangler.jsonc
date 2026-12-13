@@ -1,0 +1,52 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "signal-radar",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+
+  // Daily scheduled pipeline run at 08:00 UTC (adjust cron as desired)
+  "triggers": {
+    "crons": ["0 8 * * *"]
+  },
+
+  // Serverless SQLite database — create once with:
+  //   npx wrangler d1 create signal-radar
+  // then replace database_id below and apply migrations:
+  //   npx wrangler d1 migrations apply signal-radar --remote
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "signal-radar",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // Durable multi-step pipeline execution (included in the $5/mo Workers Paid plan)
+  "workflows": [
+    {
+      "name": "signal-pipeline",
+      "binding": "SIGNAL_PIPELINE",
+      "class_name": "SignalPipelineWorkflow"
+    }
+  ],
+
+  // Non-secret defaults. Put secrets via `npx wrangler secret put <NAME>`:
+  //   OPENROUTER_API_KEY, DASHBOARD_PASSWORD, GITHUB_TOKEN, DISCORD_WEBHOOK_URL, etc.
+  "vars": {
+    "DASHBOARD_USER": "admin",
+    "CRON_SCHEDULE": "0 8 * * *",
+    "MAX_ITEMS_PER_COLLECTOR": "25",
+    "LLM_PROVIDER": "openrouter",
+    "LLM_MODEL": "openai/gpt-4o-mini",
+    "LLM_EXTRACT_MODEL": "openai/gpt-4o-mini",
+    "LLM_SYNTH_MODEL": "openai/gpt-4.1-mini",
+    "LLM_EXTRACT_MODE": "auto",
+    "MAX_LLM_CALLS_PER_RUN": "80",
+    "USER_AGENT": "SignalRadar/1.0 (https://github.com/bine-cadez/signal-generator; bine.cadez@gmail.com)"
+  }
+}

@@ -4,6 +4,8 @@ data/
 exports/
 .env
 .env.local
+.dev.vars
+.wrangler/
 *.db
 *.db-shm
 *.db-wal

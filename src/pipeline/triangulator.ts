@@ -53,11 +53,11 @@ function normalizeIncumbent(name: string): string | null {
  *   (>= 1 within one source, >= 2 across sources/pillars), where generic words such as "labs",
  *   "performance", "sales", "agent" don't count — OR an exact, non-broad incumbent match.
  */
-export function triangulateSignals(
+export async function triangulateSignals(
   repo: SignalRepository,
   options: TriangulateOptions = {},
-): TriangulatedCluster[] {
-  const atoms = repo.listSignalAtoms({ limit: options.maxAtoms ?? 600 });
+): Promise<TriangulatedCluster[]> {
+  const atoms = await repo.listSignalAtoms({ limit: options.maxAtoms ?? 600 });
   if (atoms.length === 0) return [];
 
   const threshold = options.similarityThreshold ?? 0.14;

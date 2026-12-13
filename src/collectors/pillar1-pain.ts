@@ -83,7 +83,7 @@ export const redditArcticShiftCollector: Collector = {
   },
   isConfigured: () => true,
   async collect({ config, repo, maxItems }) {
-    const customSubs = repo.listWatchTargets("subreddit").map((t) => t.target);
+    const customSubs = (await repo.listWatchTargets("subreddit")).map((t) => t.target);
     const subreddits = [...new Set([...config.subreddits, ...customSubs])].slice(0, 12);
     const perSub = Math.max(2, Math.ceil(maxItems / subreddits.length) + 1);
     const items: RawItemInput[] = [];
@@ -303,8 +303,7 @@ export const discourseForumsCollector: Collector = {
   },
   isConfigured: () => true,
   async collect({ config, repo, maxItems }) {
-    const customForums = repo
-      .listWatchTargets("discourse_forum")
+    const customForums = (await repo.listWatchTargets("discourse_forum"))
       // Defense in depth against SSRF: only public http(s) forums are ever fetched
       .filter((t) => checkPublicHttpUrl(t.target).ok)
       .map((t) => ({

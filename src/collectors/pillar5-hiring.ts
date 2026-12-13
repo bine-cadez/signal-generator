@@ -15,7 +15,7 @@ export const atsJobBoardsCollector: Collector = {
   },
   isConfigured: () => true,
   async collect({ config, repo, maxItems }) {
-    const customTargets = repo.listWatchTargets("ats_company").map((t) => {
+    const customTargets = (await repo.listWatchTargets("ats_company")).map((t) => {
       const [ats, slug] = t.target.split(":");
       return {
         ats: (ats as "greenhouse" | "lever" | "ashby") || "greenhouse",

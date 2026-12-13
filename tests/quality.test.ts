@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
-import { openDatabase } from "../src/db/client.js";
+import { createSqliteDriver, openDatabase } from "../src/db/client.js";
 import { SignalRepository } from "../src/db/repository.js";
 import { createLlmClient } from "../src/llm/provider.js";
 import { extractSignals } from "../src/pipeline/extractor.js";
@@ -46,8 +46,8 @@ describe("Industry classification", () => {
   });
 
   it("assigns the right industry end-to-end through heuristic extraction", async () => {
-    const repo = new SignalRepository(openDatabase(":memory:"));
-    repo.insertRawItems([
+    const repo = new SignalRepository(createSqliteDriver(openDatabase(":memory:")));
+    await repo.insertRawItems([
       {
         source: "nhtsa_recalls",
         externalId: "24V001:f-150",
@@ -80,7 +80,7 @@ describe("Industry classification", () => {
       },
     ]);
     await extractSignals(repo, createLlmClient({ ...loadConfig(), llmProvider: "none" }));
-    const bySource = new Map(repo.listSignalAtoms({ limit: 10 }).map((a) => [a.summary, a.industry]));
+    const bySource = new Map((await repo.listSignalAtoms({ limit: 10 })).map((a) => [a.summary, a.industry]));
     expect(bySource.get("SEATS")).toBe(AUTO);
     expect(bySource.get("Undeclared sesame")).toBe(FOOD);
     expect(bySource.get("CGMP deviations")).toBe(HEALTH);
@@ -157,8 +157,8 @@ const BACKGROUND: RawItemInput[] = [
   },
 ];
 
-function clusterSources(repo: SignalRepository) {
-  return repo.listClusters(50, true).map((c) => ({ cluster: c, atoms: c.atoms ?? [] }));
+async function clusterSources(repo: SignalRepository) {
+  return (await repo.listClusters(50, true)).map((c) => ({ cluster: c, atoms: c.atoms ?? [] }));
 }
 
 describe("Anti-boilerplate triangulation", () => {
@@ -166,12 +166,12 @@ describe("Anti-boilerplate triangulation", () => {
     ["legacy template bodies already stored in SQLite", true],
     ["new package-specific bodies", false],
   ])("does not merge unrelated npm_velocity packages (%s)", async (_label, legacy) => {
-    const repo = new SignalRepository(openDatabase(":memory:"));
-    repo.insertRawItems([...NPM_PACKAGES.map(([p, d]) => npmItem(p, d, legacy as boolean)), ...BACKGROUND]);
+    const repo = new SignalRepository(createSqliteDriver(openDatabase(":memory:")));
+    await repo.insertRawItems([...NPM_PACKAGES.map(([p, d]) => npmItem(p, d, legacy as boolean)), ...BACKGROUND]);
     await extractSignals(repo, createLlmClient({ ...loadConfig(), llmProvider: "none" }));
-    triangulateSignals(repo);
+    await triangulateSignals(repo);
 
-    for (const { cluster, atoms } of clusterSources(repo)) {
+    for (const { cluster, atoms } of await clusterSources(repo)) {
       const npmUrls = new Set(atoms.filter((a) => a.source === "npm_velocity").map((a) => a.sourceUrl));
       expect(npmUrls.size, `cluster "${cluster.title}" merged npm packages: ${[...npmUrls].join(", ")}`).toBeLessThan(2);
       expect(cluster.title.toLowerCase()).not.toMatch(/real-world|developer adoption|weekly downloads/);
@@ -179,7 +179,7 @@ describe("Anti-boilerplate triangulation", () => {
   });
 
   it("does not merge NIH precision-medicine grants with Grafana Labs job ads", async () => {
-    const repo = new SignalRepository(openDatabase(":memory:"));
+    const repo = new SignalRepository(createSqliteDriver(openDatabase(":memory:")));
     const nih = (id: string, title: string, body: string): RawItemInput => ({
       source: "nih_reporter",
       externalId: id,
@@ -201,7 +201,7 @@ describe("Anti-boilerplate triangulation", () => {
       industryHint: "AI, DevTools & Cloud Infra",
       metadata: { company },
     });
-    repo.insertRawItems([
+    await repo.insertRawItems([
       nih("11685309", "FUNCTIONAL PRECISION MEDICINE AND RESPONSE ASSAYS", "Develop functional precision medicine assays measuring tumor response to therapy using machine learning on cloud labs data."),
       nih("11467593", "Partnering for Precision Medicine: A Collaborative Services Center for the All of Us Program", "Services center supporting precision medicine research participants, data performance and labs."),
       job("j1", "Staff AI Engineer - Grafana AI/ML | Germany | Remote", "Grafana Labs"),
@@ -212,9 +212,9 @@ describe("Anti-boilerplate triangulation", () => {
       ...BACKGROUND,
     ]);
     await extractSignals(repo, createLlmClient({ ...loadConfig(), llmProvider: "none" }));
-    triangulateSignals(repo);
+    await triangulateSignals(repo);
 
-    for (const { cluster, atoms } of clusterSources(repo)) {
+    for (const { cluster, atoms } of await clusterSources(repo)) {
       const hasNih = atoms.some((a) => a.source === "nih_reporter");
       const hasGrafana = atoms.some((a) => /grafana/i.test(a.summary));
       expect(hasNih && hasGrafana, `cluster "${cluster.title}" merged NIH + Grafana`).toBe(false);
@@ -224,11 +224,11 @@ describe("Anti-boilerplate triangulation", () => {
   });
 
   it("does not merge Blender forum posts with Rust repos", async () => {
-    const repo = new SignalRepository(openDatabase(":memory:"));
-    repo.insertRawItems(BACKGROUND);
+    const repo = new SignalRepository(createSqliteDriver(openDatabase(":memory:")));
+    await repo.insertRawItems(BACKGROUND);
     await extractSignals(repo, createLlmClient({ ...loadConfig(), llmProvider: "none" }));
-    triangulateSignals(repo);
-    for (const { atoms } of clusterSources(repo)) {
+    await triangulateSignals(repo);
+    for (const { atoms } of await clusterSources(repo)) {
       const hasBlender = atoms.some((a) => /blender/i.test(a.summary));
       const hasRust = atoms.some((a) => /rust/i.test(a.summary));
       expect(hasBlender && hasRust).toBe(false);
@@ -236,8 +236,8 @@ describe("Anti-boilerplate triangulation", () => {
   });
 
   it("still clusters genuinely converging multi-pillar signals and keeps high conviction for them", async () => {
-    const repo = new SignalRepository(openDatabase(":memory:"));
-    repo.insertRawItems([
+    const repo = new SignalRepository(createSqliteDriver(openDatabase(":memory:")));
+    await repo.insertRawItems([
       {
         source: "reddit_arctic_shift",
         externalId: "q1",
@@ -273,7 +273,7 @@ describe("Anti-boilerplate triangulation", () => {
     const config = { ...loadConfig(), llmProvider: "none" as const, serperApiKey: undefined };
     const llm = createLlmClient(config);
     await extractSignals(repo, llm);
-    const clusters = triangulateSignals(repo);
+    const clusters = await triangulateSignals(repo);
     expect(clusters[0].pillarCount).toBeGreaterThanOrEqual(3);
     expect(clusters[0].title).toMatch(/QuickBooks/);
     const dossiers = await synthesizeOpportunities(config, repo, llm);

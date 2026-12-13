@@ -1,6 +1,6 @@
 # 📡 Signal Radar
 
-**12-Pillar Real-Time Dynamic Context Aggregator, Signal Triangulator & AI Product Ideation Engine** built in TypeScript (`Node 22+`, built-in `node:sqlite`, Hono, Croner).
+**12-Pillar Real-Time Dynamic Context Aggregator, Signal Triangulator & AI Product Ideation Engine** built in TypeScript — runs natively on **Cloudflare Workers + D1 + Workflows** ($5/mo Workers Paid) or locally on **Node 22+ / Docker** (`node:sqlite`, Hono, Croner).
 
 Works **100% out of the box at $0/month with ZERO API keys** across **all 12 context pillars** and **every kind of business** (B2B SaaS, local trades/SMB, healthcare, fintech, e-commerce, real estate/construction, automotive/logistics, GovCon, hardware/IoT, creator/gaming, deep-tech).
 
@@ -59,7 +59,45 @@ Copy `.env.example` to `.env` and enable only what you want:
 
 ---
 
-## Easy Deployment (Docker / Railway / Fly.io / Render / VPS)
+## Deploy to Cloudflare Workers + D1 + Workflows ($5/mo Workers Paid)
+
+Signal Radar runs natively on Cloudflare with **zero servers or persistent volumes to manage**:
+- **Workers + Hono** (`src/worker.ts`) serves the dashboard and REST API globally over HTTPS
+- **Cloudflare D1** (`migrations/0001_init.sql`) stores raw signals, atoms, clusters, dossiers, watchlists, and job status
+- **Cloudflare Workflows** (`src/workflow.ts`) executes the multi-minute pipeline in durable, auto-retried steps (`collect` → `extract` → `triangulate` → `synthesize`)
+- **Cron Triggers** (`wrangler.jsonc`) runs daily at `08:00 UTC` automatically
+
+```bash
+# 1. Authenticate Wrangler (once)
+npx wrangler login
+
+# 2. Create the D1 database and paste the printed database_id into wrangler.jsonc
+npx wrangler d1 create signal-radar
+
+# 3. Apply the SQLite/D1 schema remotely
+npm run cf:migrate:remote
+
+# 4. Set required secrets (never stored in wrangler.jsonc)
+npx wrangler secret put OPENROUTER_API_KEY
+npx wrangler secret put DASHBOARD_PASSWORD
+# Optional ($0):
+npx wrangler secret put GITHUB_TOKEN
+npx wrangler secret put DISCORD_WEBHOOK_URL   # or TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID
+
+# 5. Deploy Worker + Workflow + Cron Trigger
+npm run cf:deploy
+```
+
+Local Cloudflare dev (Miniflare D1 + Workflows):
+```bash
+npm run cf:migrate:local
+# Put local secrets in .dev.vars (gitignored), then:
+npm run cf:dev
+```
+
+---
+
+## Alternative: Docker / VPS Deployment
 
 Zero external databases needed (uses Node 22's built-in `node:sqlite` with WAL mode on a persistent volume):
 

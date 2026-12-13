@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig, type AppConfig } from "../src/config.js";
-import { openDatabase } from "../src/db/client.js";
+import { createSqliteDriver, openDatabase } from "../src/db/client.js";
 import { SignalRepository } from "../src/db/repository.js";
 import { createApp } from "../src/server/app.js";
 import { fetchText } from "../src/utils/http.js";
@@ -8,7 +8,7 @@ import { checkPublicHttpUrl, isBlockedIp } from "../src/utils/net.js";
 
 function makeApp(overrides: Partial<AppConfig> = {}) {
   const db = openDatabase(":memory:");
-  const repo = new SignalRepository(db);
+  const repo = new SignalRepository(createSqliteDriver(db));
   const config: AppConfig = {
     ...loadConfig(),
     llmProvider: "none",

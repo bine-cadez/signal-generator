@@ -1,12 +1,11 @@
-import "dotenv/config";
-import path from "node:path";
-
 export type LlmProviderName = "gemini" | "openrouter" | "openai" | "anthropic" | "ollama" | "none";
 export type LlmExtractMode = "auto" | "heuristic";
 
+export type EnvRecord = Record<string, unknown>;
+
 export interface AppConfig {
   port: number;
-  /** Optional bind address. Unset = Node default (all interfaces, dual-stack IPv4+IPv6). */
+  /** Optional bind address (Node only). Unset = all interfaces, dual-stack IPv4+IPv6. */
   host?: string;
   /** Optional dashboard/API password. When set, every route except GET /api/health requires auth. */
   dashboardPassword?: string;
@@ -59,28 +58,39 @@ export interface AppConfig {
   watchPages: Array<{ label: string; url: string }>;
 }
 
-function detectLlmProvider(): { provider: LlmProviderName; model: string } {
-  const explicit = (process.env.LLM_PROVIDER || "").toLowerCase() as LlmProviderName;
+function getDefaultEnv(): EnvRecord {
+  const proc = (globalThis as { process?: { env?: EnvRecord } }).process;
+  return proc?.env ?? {};
+}
+
+function envStr(env: EnvRecord, key: string): string | undefined {
+  const v = env[key];
+  return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+
+function detectLlmProvider(env: EnvRecord): { provider: LlmProviderName; model: string } {
+  const explicit = (envStr(env, "LLM_PROVIDER") || "").toLowerCase() as LlmProviderName;
+  const modelEnv = envStr(env, "LLM_MODEL");
   if (explicit && ["gemini", "openrouter", "openai", "anthropic", "ollama", "none"].includes(explicit)) {
     return {
       provider: explicit,
-      model: process.env.LLM_MODEL || defaultModelFor(explicit),
+      model: modelEnv || defaultModelFor(explicit),
     };
   }
-  if (process.env.GEMINI_API_KEY) {
-    return { provider: "gemini", model: process.env.LLM_MODEL || defaultModelFor("gemini") };
+  if (envStr(env, "GEMINI_API_KEY")) {
+    return { provider: "gemini", model: modelEnv || defaultModelFor("gemini") };
   }
-  if (process.env.OPENROUTER_API_KEY) {
-    return { provider: "openrouter", model: process.env.LLM_MODEL || defaultModelFor("openrouter") };
+  if (envStr(env, "OPENROUTER_API_KEY")) {
+    return { provider: "openrouter", model: modelEnv || defaultModelFor("openrouter") };
   }
-  if (process.env.OPENAI_API_KEY) {
-    return { provider: "openai", model: process.env.LLM_MODEL || defaultModelFor("openai") };
+  if (envStr(env, "OPENAI_API_KEY")) {
+    return { provider: "openai", model: modelEnv || defaultModelFor("openai") };
   }
-  if (process.env.ANTHROPIC_API_KEY) {
-    return { provider: "anthropic", model: process.env.LLM_MODEL || defaultModelFor("anthropic") };
+  if (envStr(env, "ANTHROPIC_API_KEY")) {
+    return { provider: "anthropic", model: modelEnv || defaultModelFor("anthropic") };
   }
-  if (process.env.OLLAMA_MODEL) {
-    return { provider: "ollama", model: process.env.OLLAMA_MODEL };
+  if (envStr(env, "OLLAMA_MODEL")) {
+    return { provider: "ollama", model: envStr(env, "OLLAMA_MODEL")! };
   }
   return { provider: "none", model: "deterministic-heuristic" };
 }
@@ -112,51 +122,53 @@ function parseExtractMode(raw: string | undefined): LlmExtractMode {
   return (raw || "").trim().toLowerCase() === "heuristic" ? "heuristic" : "auto";
 }
 
-export function loadConfig(): AppConfig {
-  const detected = detectLlmProvider();
+/**
+ * Runtime-agnostic configuration loader.
+ * - In Cloudflare Workers / Workflows: pass the Worker `env` binding object (`loadConfig(env)`).
+ * - In Node CLI / server / Vitest: omit `env` to read from `process.env`.
+ */
+export function loadConfig(env: EnvRecord = getDefaultEnv()): AppConfig {
+  const detected = detectLlmProvider(env);
   const stageModel = (raw: string | undefined) =>
     detected.provider === "none" ? detected.model : (raw || "").trim() || detected.model;
-  const dbPath = process.env.DB_PATH
-    ? path.resolve(process.env.DB_PATH)
-    : path.resolve(process.cwd(), "data", "signal-radar.db");
 
   return {
-    port: Number(process.env.PORT || 3847),
-    host: process.env.HOST?.trim() || undefined,
-    dashboardPassword: process.env.DASHBOARD_PASSWORD || undefined,
-    dashboardUser: process.env.DASHBOARD_USER?.trim() || "admin",
-    dbPath,
-    userAgent: process.env.USER_AGENT || "SignalRadar/1.0 contact@signalradar.local",
-    cronSchedule: process.env.CRON_SCHEDULE || "0 8 * * *",
-    enableCron: process.env.ENABLE_CRON === "true",
-    maxItemsPerCollector: Number(process.env.MAX_ITEMS_PER_COLLECTOR || 25),
+    port: Number(envStr(env, "PORT") || 3847),
+    host: envStr(env, "HOST")?.trim() || undefined,
+    dashboardPassword: envStr(env, "DASHBOARD_PASSWORD"),
+    dashboardUser: envStr(env, "DASHBOARD_USER")?.trim() || "admin",
+    dbPath: envStr(env, "DB_PATH") || "./data/signal-radar.db",
+    userAgent: envStr(env, "USER_AGENT") || "SignalRadar/1.0 contact@signalradar.local",
+    cronSchedule: envStr(env, "CRON_SCHEDULE") || "0 8 * * *",
+    enableCron: envStr(env, "ENABLE_CRON") === "true",
+    maxItemsPerCollector: Number(envStr(env, "MAX_ITEMS_PER_COLLECTOR") || 25),
     llmProvider: detected.provider,
     llmModel: detected.model,
-    llmExtractModel: stageModel(process.env.LLM_EXTRACT_MODEL),
-    llmSynthModel: stageModel(process.env.LLM_SYNTH_MODEL),
-    llmExtractMode: parseExtractMode(process.env.LLM_EXTRACT_MODE),
-    maxLlmCallsPerRun: parsePositiveInt(process.env.MAX_LLM_CALLS_PER_RUN, 80),
-    geminiApiKey: process.env.GEMINI_API_KEY || undefined,
-    openrouterApiKey: process.env.OPENROUTER_API_KEY || undefined,
-    openaiApiKey: process.env.OPENAI_API_KEY || undefined,
-    anthropicApiKey: process.env.ANTHROPIC_API_KEY || undefined,
-    ollamaBaseUrl: process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434",
-    githubToken: process.env.GITHUB_TOKEN || undefined,
-    samGovApiKey: process.env.SAM_GOV_API_KEY || undefined,
-    regulationsGovApiKey: process.env.REGULATIONS_GOV_API_KEY || undefined,
-    censusApiKey: process.env.CENSUS_API_KEY || undefined,
-    fredApiKey: process.env.FRED_API_KEY || undefined,
-    youtubeApiKey: process.env.YOUTUBE_API_KEY || undefined,
-    serperApiKey: process.env.SERPER_API_KEY || undefined,
-    twitterApiIoKey: process.env.TWITTERAPI_IO_KEY || undefined,
-    exaApiKey: process.env.EXA_API_KEY || undefined,
-    jinaApiKey: process.env.JINA_API_KEY || undefined,
-    discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL || undefined,
-    slackWebhookUrl: process.env.SLACK_WEBHOOK_URL || undefined,
-    telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || undefined,
-    telegramChatId: process.env.TELEGRAM_CHAT_ID || undefined,
+    llmExtractModel: stageModel(envStr(env, "LLM_EXTRACT_MODEL")),
+    llmSynthModel: stageModel(envStr(env, "LLM_SYNTH_MODEL")),
+    llmExtractMode: parseExtractMode(envStr(env, "LLM_EXTRACT_MODE")),
+    maxLlmCallsPerRun: parsePositiveInt(envStr(env, "MAX_LLM_CALLS_PER_RUN"), 80),
+    geminiApiKey: envStr(env, "GEMINI_API_KEY"),
+    openrouterApiKey: envStr(env, "OPENROUTER_API_KEY"),
+    openaiApiKey: envStr(env, "OPENAI_API_KEY"),
+    anthropicApiKey: envStr(env, "ANTHROPIC_API_KEY"),
+    ollamaBaseUrl: envStr(env, "OLLAMA_BASE_URL") || "http://127.0.0.1:11434",
+    githubToken: envStr(env, "GITHUB_TOKEN"),
+    samGovApiKey: envStr(env, "SAM_GOV_API_KEY"),
+    regulationsGovApiKey: envStr(env, "REGULATIONS_GOV_API_KEY"),
+    censusApiKey: envStr(env, "CENSUS_API_KEY"),
+    fredApiKey: envStr(env, "FRED_API_KEY"),
+    youtubeApiKey: envStr(env, "YOUTUBE_API_KEY"),
+    serperApiKey: envStr(env, "SERPER_API_KEY"),
+    twitterApiIoKey: envStr(env, "TWITTERAPI_IO_KEY"),
+    exaApiKey: envStr(env, "EXA_API_KEY"),
+    jinaApiKey: envStr(env, "JINA_API_KEY"),
+    discordWebhookUrl: envStr(env, "DISCORD_WEBHOOK_URL"),
+    slackWebhookUrl: envStr(env, "SLACK_WEBHOOK_URL"),
+    telegramBotToken: envStr(env, "TELEGRAM_BOT_TOKEN"),
+    telegramChatId: envStr(env, "TELEGRAM_CHAT_ID"),
     subreddits: (
-      process.env.SUBREDDITS ||
+      envStr(env, "SUBREDDITS") ||
       "smallbusiness,ecommerce,accounting,logistics,realestate,construction,healthcare,SaaS,sysadmin,freelance,personalfinance,LocalLLaMA"
     )
       .split(",")

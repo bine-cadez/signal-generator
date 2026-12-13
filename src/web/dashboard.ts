@@ -155,6 +155,7 @@ export function renderDashboardHtml(): string {
       </div>
       <div class="actions">
         <span id="llmBadge" class="pill violet">LLM: loading...</span>
+        <button onclick="downloadExport()" title="Download latest Opportunity Dossiers as Markdown">⬇ Export .md</button>
         <button id="btnCollect" onclick="triggerRun('collect')">Collect Live Data</button>
         <button id="btnAnalyze" onclick="triggerRun('analyze')">Re-Triangulate</button>
         <button id="btnPipeline" class="primary" onclick="triggerRun('pipeline')">▶ Run Full Pipeline</button>
@@ -632,6 +633,25 @@ export function renderDashboardHtml(): string {
 
     function triggerRun(kind) {
       return startJob(kind, {});
+    }
+
+    async function downloadExport() {
+      try {
+        const res = await fetch('/api/export/markdown?download=true', { credentials: 'same-origin' });
+        if (!res.ok) throw new Error('Export failed (' + res.status + ')');
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'opportunities-' + new Date().toISOString().slice(0, 10) + '.md';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        toast('Downloaded Markdown report!');
+      } catch (e) {
+        toast('Error: ' + e.message);
+      }
     }
 
     async function resumeJobIfRunning() {

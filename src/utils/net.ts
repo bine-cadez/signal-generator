@@ -1,16 +1,25 @@
-import dns from "node:dns";
-import net from "node:net";
-
 /**
- * SSRF guard helpers. User-supplied watch targets (pricing pages, RSS feeds, Discourse forums) are
- * fetched server-side, so they must never point at loopback, private networks, link-local ranges, or
- * cloud metadata endpoints (e.g. 169.254.169.254).
+ * Runtime-agnostic SSRF guard helpers (works in both Cloudflare Workers and Node 22 without static
+ * `node:net` or `node:dns` imports). User-supplied watch targets (pricing pages, RSS feeds, Discourse
+ * forums) are fetched server-side, so they must never point at loopback, private networks, link-local
+ * ranges, or cloud metadata endpoints (e.g. 169.254.169.254).
  */
 
 const BLOCKED_HOSTNAMES = new Set(["localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback", "0"]);
 const BLOCKED_SUFFIXES = [".localhost", ".local", ".internal", ".localdomain", ".home.arpa", ".lan"];
 
 export type UrlSafetyResult = { ok: true; url: URL } | { ok: false; reason: string };
+
+export function isIPv4(ip: string): boolean {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return false;
+  return parts.every((p) => {
+    if (!/^\d{1,3}$/.test(p)) return false;
+    if (p.length > 1 && p.startsWith("0")) return false;
+    const n = Number(p);
+    return n >= 0 && n <= 255;
+  });
+}
 
 function ipv4ToInt(ip: string): number {
   return ip.split(".").reduce((acc, octet) => (acc << 8) + Number(octet), 0) >>> 0;
@@ -44,12 +53,13 @@ function expandIPv6(ip: string): number[] | null {
   let addr = ip.toLowerCase();
   const zoneIdx = addr.indexOf("%");
   if (zoneIdx >= 0) addr = addr.slice(0, zoneIdx);
+  if (!addr.includes(":")) return null;
 
   // Convert embedded dotted IPv4 tail (::ffff:1.2.3.4) into two hextets
   const lastColon = addr.lastIndexOf(":");
   const tail = addr.slice(lastColon + 1);
   if (tail.includes(".")) {
-    if (net.isIPv4(tail) === false) return null;
+    if (!isIPv4(tail)) return null;
     const n = ipv4ToInt(tail);
     addr = `${addr.slice(0, lastColon + 1)}${(n >>> 16).toString(16)}:${(n & 0xffff).toString(16)}`;
   }
@@ -61,9 +71,19 @@ function expandIPv6(ip: string): number[] | null {
   const missing = 8 - head.length - rest.length;
   if (parts.length === 1 && head.length !== 8) return null;
   if (missing < 0) return null;
-  const hextets = [...head, ...Array(parts.length === 2 ? missing : 0).fill("0"), ...rest].map((h) => parseInt(h, 16));
-  if (hextets.length !== 8 || hextets.some((h) => !Number.isFinite(h) || h < 0 || h > 0xffff)) return null;
-  return hextets;
+  const rawHextets = [...head, ...Array(parts.length === 2 ? missing : 0).fill("0"), ...rest];
+  if (rawHextets.length !== 8 || rawHextets.some((h) => !/^[0-9a-f]{1,4}$/.test(h))) return null;
+  return rawHextets.map((h) => parseInt(h, 16));
+}
+
+export function isIPv6(ip: string): boolean {
+  return expandIPv6(ip) !== null;
+}
+
+function isIP(host: string): number {
+  if (isIPv4(host)) return 4;
+  if (isIPv6(host)) return 6;
+  return 0;
 }
 
 export function isBlockedIPv6(ip: string): boolean {
@@ -88,8 +108,8 @@ export function isBlockedIPv6(ip: string): boolean {
 }
 
 export function isBlockedIp(ip: string): boolean {
-  if (net.isIPv4(ip)) return isBlockedIPv4(ip);
-  if (net.isIPv6(ip)) return isBlockedIPv6(ip);
+  if (isIPv4(ip)) return isBlockedIPv4(ip);
+  if (isIPv6(ip)) return isBlockedIPv6(ip);
   return false;
 }
 
@@ -118,35 +138,56 @@ export function checkPublicHttpUrl(raw: string): UrlSafetyResult {
   if (BLOCKED_HOSTNAMES.has(host) || BLOCKED_SUFFIXES.some((s) => host.endsWith(s))) {
     return { ok: false, reason: `Hostname ${host} is a local/internal address` };
   }
-  if (net.isIP(host) && isBlockedIp(host)) {
+  if (isIP(host) && isBlockedIp(host)) {
     return { ok: false, reason: `Address ${host} is in a private, loopback, link-local or reserved range` };
   }
   // A bare single-label hostname (e.g. "http://intranet/") only resolves on internal networks
-  if (!net.isIP(host) && !host.includes(".")) {
+  if (!isIP(host) && !host.includes(".")) {
     return { ok: false, reason: `Single-label hostname ${host} is not a public host` };
   }
   return { ok: true, url };
 }
 
 /**
- * Full check: string-level validation plus a best-effort DNS resolution check so that public-looking
- * hostnames that resolve to private addresses are rejected. DNS failures are treated as "unknown"
- * (allowed) because the fetch itself will fail later; resolution is capped at `timeoutMs`.
+ * Best-effort DNS lookup:
+ * - On Node.js: uses `node:dns` (dynamically imported) to reject hostnames resolving to private IPs.
+ * - On Cloudflare Workers: Cloudflare's edge egress already blocks private/RFC1918/metadata IPs, so
+ *   we fall back cleanly to the synchronous URL/IP validation above.
  */
+async function lookupAddressesNode(host: string, timeoutMs: number): Promise<string[]> {
+  const isWorkers = typeof navigator !== "undefined" && /Cloudflare-Workers/i.test(navigator.userAgent || "");
+  if (isWorkers) return [];
+  try {
+    const dnsMod = await import("node:dns");
+    if (!dnsMod?.promises?.lookup) return [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const rows = await Promise.race([
+      dnsMod.promises.lookup(host, { all: true, verbatim: true }).catch(() => [] as Array<{ address: string }>),
+      new Promise<Array<{ address: string }>>((resolve) => {
+        timer = setTimeout(() => resolve([]), timeoutMs);
+        if (typeof (timer as { unref?: () => void }).unref === "function") {
+          (timer as { unref: () => void }).unref();
+        }
+      }),
+    ]);
+    if (timer) clearTimeout(timer);
+    return rows.map((r) => r.address);
+  } catch {
+    return [];
+  }
+}
+
 export async function checkPublicHttpUrlResolved(raw: string, timeoutMs = 2_000): Promise<UrlSafetyResult> {
   const basic = checkPublicHttpUrl(raw);
   if (!basic.ok) return basic;
   let host = basic.url.hostname;
   if (host.startsWith("[")) host = host.slice(1, -1);
-  if (net.isIP(host)) return basic;
+  if (isIP(host)) return basic;
 
-  const addresses = await Promise.race([
-    dns.promises.lookup(host, { all: true, verbatim: true }).catch(() => [] as dns.LookupAddress[]),
-    new Promise<dns.LookupAddress[]>((resolve) => setTimeout(() => resolve([]), timeoutMs).unref()),
-  ]);
-  const blocked = addresses.find((a) => isBlockedIp(a.address));
+  const addresses = await lookupAddressesNode(host, timeoutMs);
+  const blocked = addresses.find((addr) => isBlockedIp(addr));
   if (blocked) {
-    return { ok: false, reason: `Hostname ${host} resolves to non-public address ${blocked.address}` };
+    return { ok: false, reason: `Hostname ${host} resolves to non-public address ${blocked}` };
   }
   return basic;
 }

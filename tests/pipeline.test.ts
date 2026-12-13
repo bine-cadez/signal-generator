@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
-import { openDatabase } from "../src/db/client.js";
+import { createSqliteDriver, openDatabase } from "../src/db/client.js";
 import { SignalRepository } from "../src/db/repository.js";
 import { createLlmClient } from "../src/llm/provider.js";
 import { extractSignals } from "../src/pipeline/extractor.js";
@@ -11,12 +11,12 @@ import { parseXmlFeed } from "../src/utils/http.js";
 describe("Signal Radar core pipeline", () => {
   it("deduplicates raw items, extracts atoms, triangulates multi-pillar convergence, and builds dossiers at $0", async () => {
     const db = openDatabase(":memory:");
-    const repo = new SignalRepository(db);
+    const repo = new SignalRepository(createSqliteDriver(db));
     const config = { ...loadConfig(), llmProvider: "none" as const, serperApiKey: undefined };
     const llm = createLlmClient(config);
 
     // Seed converging signals across 4 independent pillars for SMB invoice/QuickBooks pain
-    const inserted = repo.insertRawItems([
+    const inserted = await repo.insertRawItems([
       {
         source: "reddit_arctic_shift",
         externalId: "r1",
@@ -80,7 +80,7 @@ describe("Signal Radar core pipeline", () => {
     expect(extracted.extracted).toBe(4);
     expect(extracted.mode).toBe("heuristic");
 
-    const clusters = triangulateSignals(repo);
+    const clusters = await triangulateSignals(repo);
     expect(clusters.length).toBeGreaterThanOrEqual(1);
     const top = clusters[0];
     expect(top.pillarCount).toBeGreaterThanOrEqual(3);

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig, type AppConfig } from "../src/config.js";
-import { openDatabase } from "../src/db/client.js";
+import { createSqliteDriver, openDatabase } from "../src/db/client.js";
 import { SignalRepository } from "../src/db/repository.js";
 import {
   createLlmBudget,
@@ -128,8 +128,8 @@ describe("Split extract/synth models, extract mode, and per-run LLM budget", () 
 
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    const repo = new SignalRepository(openDatabase(":memory:"));
-    repo.insertRawItems([
+    const repo = new SignalRepository(createSqliteDriver(openDatabase(":memory:")));
+    await repo.insertRawItems([
       {
         source: "reddit_arctic_shift",
         externalId: "h1",
@@ -162,8 +162,8 @@ describe("Split extract/synth models, extract mode, and per-run LLM budget", () 
     vi.stubGlobal("fetch", fetchMock);
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const repo = new SignalRepository(openDatabase(":memory:"));
-    repo.insertRawItems(
+    const repo = new SignalRepository(createSqliteDriver(openDatabase(":memory:")));
+    await repo.insertRawItems(
       Array.from({ length: 60 }, (_, i) => ({
         source: "reddit_arctic_shift",
         externalId: `b${i}`,
@@ -176,7 +176,6 @@ describe("Split extract/synth models, extract mode, and per-run LLM budget", () 
     );
     const report = await runFullPipeline(config, repo, {
       skipCollect: true,
-      exportMarkdown: false,
       topClusters: 2,
       llmClients: createStageLlmClients(config, createLlmBudget(config.maxLlmCallsPerRun)),
     });
@@ -215,8 +214,8 @@ describe("Split extract/synth models, extract mode, and per-run LLM budget", () 
     vi.stubGlobal("fetch", fetchMock);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const repo = new SignalRepository(openDatabase(":memory:"));
-    repo.insertRawItems([
+    const repo = new SignalRepository(createSqliteDriver(openDatabase(":memory:")));
+    await repo.insertRawItems([
       {
         source: "reddit_arctic_shift",
         externalId: "w1",
@@ -238,8 +237,8 @@ describe("Split extract/synth models, extract mode, and per-run LLM budget", () 
   });
 
   it("re-queues heuristic atoms for LLM re-extraction", async () => {
-    const repo = new SignalRepository(openDatabase(":memory:"));
-    repo.insertRawItems([
+    const repo = new SignalRepository(createSqliteDriver(openDatabase(":memory:")));
+    await repo.insertRawItems([
       {
         source: "reddit_arctic_shift",
         externalId: "r1",
@@ -252,9 +251,9 @@ describe("Split extract/synth models, extract mode, and per-run LLM budget", () 
     ]);
     const none = createLlmClient({ ...loadConfig(), llmProvider: "none" });
     await extractSignals(repo, none);
-    expect(repo.getUnprocessedRawItems().length).toBe(0);
-    expect(repo.requeueHeuristicAtomsForReextract()).toBe(1);
-    expect(repo.getUnprocessedRawItems().length).toBe(1);
+    expect((await repo.getUnprocessedRawItems()).length).toBe(0);
+    expect(await repo.requeueHeuristicAtomsForReextract()).toBe(1);
+    expect((await repo.getUnprocessedRawItems()).length).toBe(1);
 
     const config = openRouterConfig({});
     vi.stubGlobal(
@@ -275,7 +274,7 @@ describe("Split extract/synth models, extract mode, and per-run LLM budget", () 
     );
     const res = await extractSignals(repo, createLlmClient(config));
     expect(res.mode).toBe("llm");
-    const atoms = repo.listSignalAtoms({ limit: 10 });
+    const atoms = await repo.listSignalAtoms({ limit: 10 });
     expect(atoms).toHaveLength(1);
     expect(atoms[0].extractionMode).toBe("llm");
     expect(atoms[0].summary).toBe("LLM summary");

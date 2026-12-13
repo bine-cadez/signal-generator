@@ -18,7 +18,13 @@
     "export": "NODE_OPTIONS='--no-warnings=ExperimentalWarning' tsx src/cli.ts export",
     "sources": "NODE_OPTIONS='--no-warnings=ExperimentalWarning' tsx src/cli.ts sources",
     "build": "tsc",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.worker.json --noEmit",
+    "typecheck:worker": "tsc -p tsconfig.worker.json --noEmit",
+    "cf:dev": "wrangler dev",
+    "cf:deploy": "wrangler deploy",
+    "cf:dry-run": "wrangler deploy --dry-run",
+    "cf:migrate:local": "wrangler d1 migrations apply signal-radar --local",
+    "cf:migrate:remote": "wrangler d1 migrations apply signal-radar --remote",
     "test": "NODE_OPTIONS='--no-warnings=ExperimentalWarning' vitest run"
   },
   "dependencies": {
@@ -29,9 +35,11 @@
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261210.1",
     "@types/node": "^22.10.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vitest": "^2.1.8"
+    "vitest": "^2.1.8",
+    "wrangler": "^4.173.1"
   }
 }

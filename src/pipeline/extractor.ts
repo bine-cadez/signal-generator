@@ -50,7 +50,7 @@ export async function extractSignals(
   llm: LlmClient,
   options: ExtractOptions = {},
 ): Promise<ExtractResult> {
-  const rawItems = repo.getUnprocessedRawItems(options.batchLimit ?? 1000);
+  const rawItems = await repo.getUnprocessedRawItems(options.batchLimit ?? 1000);
   const useLlm = llm.enabled && !options.forceHeuristic;
   const result: ExtractResult = {
     processed: rawItems.length,
@@ -106,8 +106,9 @@ export async function extractSignals(
       }
 
       // Checkpoint each batch immediately so a restart mid-run never wastes already-paid LLM calls
-      result.extracted += repo.upsertSignalAtoms(batchAtoms);
-      repo.markRawItemsProcessed(slice.map((r) => r.id));
+      const saved = await repo.upsertSignalAtoms(batchAtoms);
+      result.extracted += saved;
+      await repo.markRawItemsProcessed(slice.map((r) => r.id));
     });
 
     if (result.budgetSkippedItems > 0) {
@@ -120,8 +121,8 @@ export async function extractSignals(
     }
   } else {
     const atoms = rawItems.map(extractHeuristicAtom);
-    result.extracted = repo.upsertSignalAtoms(atoms);
-    repo.markRawItemsProcessed(rawItems.map((r) => r.id));
+    result.extracted = await repo.upsertSignalAtoms(atoms);
+    await repo.markRawItemsProcessed(rawItems.map((r) => r.id));
   }
 
   return result;

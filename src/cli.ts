@@ -1,19 +1,22 @@
+import "dotenv/config";
+import path from "node:path";
 import { getCollectorCatalog, runCollectors } from "./collectors/index.js";
 import { loadConfig } from "./config.js";
-import { openDatabase } from "./db/client.js";
+import { createSqliteDriver, openDatabase } from "./db/client.js";
 import { SignalRepository } from "./db/repository.js";
 import { createStageLlmClients } from "./llm/provider.js";
 import { extractSignals } from "./pipeline/extractor.js";
-import { exportOpportunitiesMarkdown, runFullPipeline } from "./pipeline/runner.js";
+import { runFullPipeline } from "./pipeline/runner.js";
 import { synthesizeOpportunitiesDetailed } from "./pipeline/synthesizer.js";
 import { triangulateSignals } from "./pipeline/triangulator.js";
 import { PILLAR_META, type PillarId } from "./types.js";
+import { writeOpportunitiesMarkdownFile } from "./utils/export-file.js";
 
 async function main() {
   const [, , command = "help", ...args] = process.argv;
   const config = loadConfig();
-  const db = openDatabase(config.dbPath);
-  const repo = new SignalRepository(db);
+  const db = openDatabase(path.resolve(config.dbPath));
+  const repo = new SignalRepository(createSqliteDriver(db));
   // One shared per-run LLM call budget (MAX_LLM_CALLS_PER_RUN) across extraction + synthesis
   const llmClients = createStageLlmClients(config);
   const { extract: extractLlm, synth: synthLlm } = llmClients;
@@ -62,7 +65,9 @@ async function main() {
         return;
       }
       const limitArg = Number(args.find((a) => a.startsWith("--limit="))?.split("=")[1]);
-      const requeued = repo.requeueHeuristicAtomsForReextract(Number.isFinite(limitArg) && limitArg > 0 ? limitArg : undefined);
+      const requeued = await repo.requeueHeuristicAtomsForReextract(
+        Number.isFinite(limitArg) && limitArg > 0 ? limitArg : undefined,
+      );
       console.log(`♻️  Re-queued ${requeued} heuristic atom(s) for LLM re-extraction with ${extractLlm.provider}/${extractLlm.model}.`);
     }
     const res = await extractSignals(repo, extractLlm, { batchLimit: 1000 });
@@ -74,7 +79,7 @@ async function main() {
   }
 
   if (command === "triangulate") {
-    const clusters = triangulateSignals(repo);
+    const clusters = await triangulateSignals(repo);
     console.log(`Built ${clusters.length} triangulated multi-pillar clusters:\n`);
     for (const c of clusters.slice(0, 12)) {
       console.log(
@@ -114,7 +119,7 @@ async function main() {
         },
       },
       notifyWebhooks: notify,
-      exportMarkdown: true,
+      writeExportFile: writeOpportunitiesMarkdownFile,
       llmClients,
       onPhase: (phase) => {
         if (phase !== "collecting" && phase !== "done") console.log(`\n⏳ ${phase}...`);
@@ -137,9 +142,8 @@ async function main() {
   }
 
   if (command === "export") {
-    const opps = repo.listOpportunities(30);
-    const clusters = repo.listClusters(30, false);
-    const file = exportOpportunitiesMarkdown(opps, clusters);
+    const [opps, clusters] = await Promise.all([repo.listOpportunities(30), repo.listClusters(30, false)]);
+    const file = writeOpportunitiesMarkdownFile(opps, clusters);
     console.log(`Exported ${opps.length} opportunities to ${file}`);
     return;
   }

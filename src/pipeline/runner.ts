@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import { runCollectors, type RunCollectorsOptions } from "../collectors/index.js";
 import type { AppConfig } from "../config.js";
 import type { SignalRepository } from "../db/repository.js";
@@ -41,9 +39,10 @@ export interface FullPipelineOptions {
   collectOptions?: RunCollectorsOptions;
   skipCollect?: boolean;
   notifyWebhooks?: boolean;
-  exportMarkdown?: boolean;
+  /** Optional Node-only callback to persist Markdown export to disk (returns file path). */
+  writeExportFile?: (opportunities: OpportunityDossier[], clusters: TriangulatedCluster[]) => string;
   /** Called whenever the pipeline advances to a new stage (drives live dashboard status). */
-  onPhase?: (phase: PipelinePhase) => void;
+  onPhase?: (phase: PipelinePhase) => void | Promise<void>;
   /** Pre-built stage clients (tests / custom budgets). Defaults to createStageLlmClients(config). */
   llmClients?: StageLlmClients;
   /** Number of top clusters to synthesize (default 10). */
@@ -63,7 +62,7 @@ export async function runFullPipeline(
 
   let collectorResults: CollectorRunResult[] = [];
   if (!options.skipCollect) {
-    options.onPhase?.("collecting");
+    await options.onPhase?.("collecting");
     collectorResults = await runCollectors(config, repo, options.collectOptions);
   }
 
@@ -72,7 +71,7 @@ export async function runFullPipeline(
 
   // Reserve part of the shared per-run LLM budget for synthesizing the top clusters (at most half of
   // it, so a small MAX_LLM_CALLS_PER_RUN still leaves room for LLM extraction).
-  options.onPhase?.("extracting");
+  await options.onPhase?.("extracting");
   const remaining = budgetRemaining(clients.budget);
   const synthReserve = clients.synth.enabled ? Math.min(topClusters, Math.floor(remaining / 2)) : 0;
   const extraction = await extractSignals(repo, clients.extract, {
@@ -80,18 +79,18 @@ export async function runFullPipeline(
   });
   warnings.push(...extraction.warnings);
 
-  options.onPhase?.("triangulating");
-  const clusters: TriangulatedCluster[] = triangulateSignals(repo);
+  await options.onPhase?.("triangulating");
+  const clusters: TriangulatedCluster[] = await triangulateSignals(repo);
 
-  options.onPhase?.("synthesizing");
+  await options.onPhase?.("synthesizing");
   const synthesis = await synthesizeOpportunitiesDetailed(config, repo, clients.synth, { topClusters });
   const opportunities = synthesis.opportunities;
   warnings.push(...synthesis.warnings);
 
   let exportPath: string | undefined;
-  if (options.exportMarkdown !== false && opportunities.length > 0) {
+  if (options.writeExportFile && opportunities.length > 0) {
     try {
-      exportPath = exportOpportunitiesMarkdown(opportunities, clusters);
+      exportPath = options.writeExportFile(opportunities, clusters);
     } catch (error) {
       const msg = `Markdown export failed: ${error instanceof Error ? error.message : String(error)}`;
       console.warn(`[pipeline] ${msg}`);
@@ -107,7 +106,7 @@ export async function runFullPipeline(
     });
   }
 
-  options.onPhase?.("done");
+  await options.onPhase?.("done");
   return {
     startedAt,
     finishedAt: new Date().toISOString(),
@@ -134,15 +133,12 @@ export async function runFullPipeline(
   };
 }
 
-export function exportOpportunitiesMarkdown(
+/** Pure, runtime-agnostic Markdown formatter (works in Cloudflare Workers and Node). */
+export function formatOpportunitiesMarkdown(
   opportunities: OpportunityDossier[],
   clusters: TriangulatedCluster[],
-  outDir = path.resolve(process.cwd(), "exports"),
+  dateStamp = new Date().toISOString().slice(0, 10),
 ): string {
-  fs.mkdirSync(outDir, { recursive: true });
-  const dateStamp = new Date().toISOString().slice(0, 10);
-  const filePath = path.join(outDir, `opportunities-${dateStamp}.md`);
-
   const lines: string[] = [
     `# Signal Radar — Opportunity Dossiers (${dateStamp})`,
     "",
@@ -173,8 +169,7 @@ export function exportOpportunitiesMarkdown(
     );
   }
 
-  fs.writeFileSync(filePath, lines.join("\n"), "utf8");
-  return filePath;
+  return lines.join("\n");
 }
 
 export async function sendDigestWebhooks(

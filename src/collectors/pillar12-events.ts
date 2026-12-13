@@ -117,10 +117,10 @@ export const websiteChangeMonitorCollector: Collector = {
   },
   isConfigured: () => true,
   async collect({ config, repo }) {
-    repo.ensureWatchTargets(
+    await repo.ensureWatchTargets(
       config.watchPages.map((p) => ({ kind: "pricing_page", label: p.label, target: p.url })),
     );
-    const targets = repo.listWatchTargets("pricing_page");
+    const targets = await repo.listWatchTargets("pricing_page");
     const items: RawItemInput[] = [];
 
     await mapWithConcurrency(targets, 3, async (t) => {
@@ -156,7 +156,7 @@ export const websiteChangeMonitorCollector: Collector = {
             metadata: { watchTargetId: t.id, previousHash: t.lastHash, newHash: hash },
           });
         }
-        repo.updateWatchSnapshot(t.id, hash, normalized);
+        await repo.updateWatchSnapshot(t.id, hash, normalized);
       } catch {
         // Ignore single page fetch failure
       }

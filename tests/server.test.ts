@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
-import { openDatabase } from "../src/db/client.js";
+import { createSqliteDriver, openDatabase } from "../src/db/client.js";
 import { SignalRepository } from "../src/db/repository.js";
 import { createApp } from "../src/server/app.js";
 
 describe("Hono API & dashboard server", () => {
   it("serves dashboard HTML, overview, sources catalog, and watch-target CRUD", async () => {
     const db = openDatabase(":memory:");
-    const repo = new SignalRepository(db);
+    const repo = new SignalRepository(createSqliteDriver(db));
     const config = { ...loadConfig(), llmProvider: "none" as const, dashboardPassword: undefined };
     const { app } = createApp(config, repo);
 
