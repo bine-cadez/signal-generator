@@ -110,7 +110,7 @@ export const appleAppStoreReviewsCollector: Collector = {
         pillar: "2_review_mining" as const,
         defaultVectors: ["willingness_to_pay" as const, "market_saturation" as const],
         title: `[App Store #${idx + 1} | ${genres}] ${app.name} by ${app.artistName || "Publisher"}`,
-        body: `Ranked #${idx + 1} on US iOS App Store in ${genres}. Publisher: ${app.artistName || "Unknown"}. Release date: ${app.releaseDate || "recent"}. High consumer download velocity indicates strong active demand and potential unbundled niche opportunities.`,
+        body: `Ranked #${idx + 1} on US iOS App Store in ${genres}. Publisher: ${app.artistName || "Unknown"}. Release date: ${app.releaseDate || "recent"}.`,
         url: app.url || `https://apps.apple.com/us/app/id${app.id}`,
         publishedAt: new Date().toISOString(),
         engagementScore: Math.max(10, 35 - idx),

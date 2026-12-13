@@ -1,42 +1,183 @@
+import { checkPublicHttpUrlResolved } from "./net.js";
+
 export interface FetchOptions {
   method?: "GET" | "POST";
   headers?: Record<string, string>;
   body?: string;
   timeoutMs?: number;
+  /** Number of retries AFTER the first attempt (only for retryable failures). Default 1. */
   retries?: number;
+  /** Base delay for exponential backoff (ms). Default 500. */
+  retryBaseMs?: number;
   userAgent?: string;
+  /** Validate initial URL and every redirect hop against SSRF rules (use for user-supplied URLs). */
+  publicOnly?: boolean;
+  /** Maximum redirect hops followed when `publicOnly` is true (default 5). */
+  maxRedirects?: number;
 }
 
 const DEFAULT_UA = "SignalRadar/1.0 (https://github.com/local/signal-radar; contact@signalradar.local)";
+const MAX_RETRY_AFTER_MS = 15_000;
+const MAX_BACKOFF_MS = 15_000;
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
+
+/** Statuses that are worth retrying: rate limits, transient gateway/server errors, request timeouts. */
+const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
+
+/**
+ * Structured HTTP failure. `status` is the HTTP status code; `body` holds a short response snippet
+ * (useful for detecting provider-specific rejections such as unsupported `response_format`).
+ */
+export class HttpError extends Error {
+  readonly status: number;
+  readonly body: string;
+  readonly retryAfterMs: number | null;
+  readonly retryable: boolean;
+
+  constructor(status: number, url: string, body: string, retryAfterMs: number | null) {
+    super(`HTTP ${status} from ${redactUrl(url)}: ${body.slice(0, 180)}`);
+    this.name = "HttpError";
+    this.status = status;
+    this.body = body;
+    this.retryAfterMs = retryAfterMs;
+    this.retryable = RETRYABLE_STATUS.has(status) || status >= 500;
+  }
+}
+
+/** Strip query strings (which may carry API keys) and credentials from URLs before they reach logs/errors. */
+export function redactUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    u.username = "";
+    u.password = "";
+    if (u.search) u.search = "?…";
+    return u.toString();
+  } catch {
+    return url.replace(/\?.*$/, "?…");
+  }
+}
+
+/** Parse a `Retry-After` header (delta-seconds or HTTP-date) into ms, capped at 15s. */
+export function parseRetryAfter(header: string | null, now = Date.now()): number | null {
+  if (!header) return null;
+  const trimmed = header.trim();
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, Math.round(Number(trimmed) * 1000)));
+  }
+  const date = Date.parse(trimmed);
+  if (Number.isFinite(date)) {
+    return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, date - now));
+  }
+  return null;
+}
+
+/** Exponential backoff with full jitter: base * 2^attempt + random(0..base), capped at 15s. */
+export function computeBackoffMs(attempt: number, baseMs = 500): number {
+  const exp = baseMs * 2 ** attempt;
+  const jitter = Math.random() * baseMs;
+  return Math.min(MAX_BACKOFF_MS, Math.round(exp + jitter));
+}
+
+/**
+ * Decide whether an error is transient. Deterministic client errors (400/401/403/404/422 …) are NOT
+ * retried — retrying them only burns quota/credits. 429, 5xx, timeouts and network failures are.
+ */
+export function isRetryableError(error: unknown): boolean {
+  if (error instanceof HttpError) return error.retryable;
+  if (error instanceof Error) {
+    if (error.name === "AbortError" || error.name === "TimeoutError") return true;
+    // undici network failures surface as TypeError("fetch failed") with a cause (ECONNRESET, ENOTFOUND, …)
+    // (an invalid URL is also a TypeError, but deterministic — so match the undici wording only)
+    if (error.name === "TypeError" && /fetch failed|terminated|other side closed/i.test(error.message)) return true;
+    if (/ECONNRESET|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED|socket hang up|network/i.test(error.message)) return true;
+  }
+  return false;
+}
 
 export async function fetchText(url: string, options: FetchOptions = {}): Promise<string> {
-  const retries = options.retries ?? 1;
+  const retries = Math.max(0, options.retries ?? 1);
   const timeoutMs = options.timeoutMs ?? 12_000;
+  const baseMs = options.retryBaseMs ?? 500;
+  const maxRedirects = Math.max(0, options.maxRedirects ?? 5);
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
-      const response = await fetch(url, {
-        method: options.method ?? "GET",
-        headers: {
-          "User-Agent": options.userAgent ?? DEFAULT_UA,
-          Accept: "application/json, application/xml, text/xml, text/html;q=0.9, */*;q=0.8",
-          ...options.headers,
-        },
-        body: options.body,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      let currentUrl = url;
+      let method: "GET" | "POST" = options.method ?? "GET";
+      let body = options.body;
+      let headers: Record<string, string> = {
+        "User-Agent": options.userAgent ?? DEFAULT_UA,
+        Accept: "application/json, application/xml, text/xml, text/html;q=0.9, */*;q=0.8",
+        ...options.headers,
+      };
 
-      if (!response.ok) {
-        const snippet = (await response.text().catch(() => "")).slice(0, 180);
-        throw new Error(`HTTP ${response.status} from ${url}: ${snippet}`);
+      if (!options.publicOnly) {
+        const response = await fetch(currentUrl, {
+          method,
+          headers,
+          body,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!response.ok) {
+          const snippet = (await response.text().catch(() => "")).slice(0, 600);
+          throw new HttpError(response.status, currentUrl, snippet, parseRetryAfter(response.headers.get("retry-after")));
+        }
+        return await response.text();
       }
-      return await response.text();
+
+      // SSRF-safe manual redirect loop: validate initial URL and every redirect hop
+      for (let hop = 0; hop <= maxRedirects; hop++) {
+        const safety = await checkPublicHttpUrlResolved(currentUrl);
+        if (!safety.ok) {
+          throw new Error(`Blocked unsafe URL (${redactUrl(currentUrl)}): ${safety.reason}`);
+        }
+        const response = await fetch(currentUrl, {
+          method,
+          headers,
+          body,
+          redirect: "manual",
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+
+        if (REDIRECT_STATUS.has(response.status)) {
+          await response.body?.cancel().catch(() => {});
+          const location = response.headers.get("location");
+          if (!location) {
+            throw new HttpError(response.status, currentUrl, "Redirect missing Location header", null);
+          }
+          if (hop >= maxRedirects) {
+            throw new Error(`Too many redirects (>${maxRedirects}) from ${redactUrl(url)}`);
+          }
+          const nextUrl = new URL(location, currentUrl).toString();
+          if (new URL(nextUrl).origin !== new URL(currentUrl).origin) {
+            const nextHeaders: Record<string, string> = {};
+            for (const [k, v] of Object.entries(headers)) {
+              if (k.toLowerCase() !== "authorization") nextHeaders[k] = v;
+            }
+            headers = nextHeaders;
+          }
+          if (response.status === 303) {
+            method = "GET";
+            body = undefined;
+          }
+          currentUrl = nextUrl;
+          continue;
+        }
+
+        if (!response.ok) {
+          const snippet = (await response.text().catch(() => "")).slice(0, 600);
+          throw new HttpError(response.status, currentUrl, snippet, parseRetryAfter(response.headers.get("retry-after")));
+        }
+        return await response.text();
+      }
+
+      throw new Error(`Too many redirects (>${maxRedirects}) from ${redactUrl(url)}`);
     } catch (error) {
       lastError = error;
-      if (attempt < retries) {
-        await sleep(350 * (attempt + 1));
-      }
+      if (attempt >= retries || !isRetryableError(error)) break;
+      const retryAfter = error instanceof HttpError ? error.retryAfterMs : null;
+      await sleep(retryAfter ?? computeBackoffMs(attempt, baseMs));
     }
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
@@ -47,7 +188,7 @@ export async function fetchJson<T>(url: string, options: FetchOptions = {}): Pro
   try {
     return JSON.parse(text) as T;
   } catch {
-    throw new Error(`Invalid JSON from ${url}: ${text.slice(0, 120)}`);
+    throw new Error(`Invalid JSON from ${redactUrl(url)}: ${text.slice(0, 120)}`);
   }
 }
 

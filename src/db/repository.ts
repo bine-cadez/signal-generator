@@ -65,6 +65,26 @@ export class SignalRepository {
     return rows.map(mapRawItem);
   }
 
+  /**
+   * Re-queue raw items whose atoms were extracted heuristically so the next extraction run can upgrade
+   * them to LLM atoms (signal_atoms upserts on raw_item_id, so the old heuristic atom is replaced).
+   * Returns the number of raw items re-queued.
+   */
+  requeueHeuristicAtomsForReextract(limit?: number): number {
+    const res = this.db
+      .prepare(`
+        UPDATE raw_items SET processed = 0
+        WHERE id IN (
+          SELECT raw_item_id FROM signal_atoms
+          WHERE extraction_mode = 'heuristic'
+          ORDER BY id DESC
+          LIMIT ?
+        )
+      `)
+      .run(limit ?? -1);
+    return Number(res.changes ?? 0);
+  }
+
   markRawItemsProcessed(ids: number[]): void {
     if (ids.length === 0) return;
     const stmt = this.db.prepare("UPDATE raw_items SET processed = 1 WHERE id = ?");

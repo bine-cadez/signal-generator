@@ -2,10 +2,10 @@ import { getCollectorCatalog, runCollectors } from "./collectors/index.js";
 import { loadConfig } from "./config.js";
 import { openDatabase } from "./db/client.js";
 import { SignalRepository } from "./db/repository.js";
-import { createLlmClient } from "./llm/provider.js";
+import { createStageLlmClients } from "./llm/provider.js";
 import { extractSignals } from "./pipeline/extractor.js";
 import { exportOpportunitiesMarkdown, runFullPipeline } from "./pipeline/runner.js";
-import { synthesizeOpportunities } from "./pipeline/synthesizer.js";
+import { synthesizeOpportunitiesDetailed } from "./pipeline/synthesizer.js";
 import { triangulateSignals } from "./pipeline/triangulator.js";
 import { PILLAR_META, type PillarId } from "./types.js";
 
@@ -14,7 +14,9 @@ async function main() {
   const config = loadConfig();
   const db = openDatabase(config.dbPath);
   const repo = new SignalRepository(db);
-  const llm = createLlmClient(config);
+  // One shared per-run LLM call budget (MAX_LLM_CALLS_PER_RUN) across extraction + synthesis
+  const llmClients = createStageLlmClients(config);
+  const { extract: extractLlm, synth: synthLlm } = llmClients;
 
   const pillarArg = args.find((a) => a.startsWith("--pillar="))?.split("=")[1] as PillarId | undefined;
   const collectorArg = args.find((a) => a.startsWith("--collector="))?.split("=")[1];
@@ -51,8 +53,23 @@ async function main() {
   }
 
   if (command === "extract") {
-    const res = await extractSignals(repo, llm);
-    console.log(`Extracted ${res.extracted} signal atoms from ${res.processed} raw items (mode: ${res.mode}).`);
+    if (args.includes("--reextract-heuristic")) {
+      if (!extractLlm.enabled) {
+        console.error(
+          "❌ --reextract-heuristic needs an LLM for extraction (configure a provider key and leave LLM_EXTRACT_MODE=auto).",
+        );
+        process.exitCode = 1;
+        return;
+      }
+      const limitArg = Number(args.find((a) => a.startsWith("--limit="))?.split("=")[1]);
+      const requeued = repo.requeueHeuristicAtomsForReextract(Number.isFinite(limitArg) && limitArg > 0 ? limitArg : undefined);
+      console.log(`♻️  Re-queued ${requeued} heuristic atom(s) for LLM re-extraction with ${extractLlm.provider}/${extractLlm.model}.`);
+    }
+    const res = await extractSignals(repo, extractLlm, { batchLimit: 1000 });
+    console.log(
+      `Extracted ${res.extracted} signal atoms from ${res.processed} raw items (mode: ${res.mode}; LLM batches: ${res.llmBatches}, fallback items: ${res.fallbackItems}; LLM calls used: ${llmClients.budget.used}/${llmClients.budget.max}).`,
+    );
+    for (const w of res.warnings) console.warn(`  ⚠️  ${w}`);
     return;
   }
 
@@ -68,8 +85,12 @@ async function main() {
   }
 
   if (command === "synthesize") {
-    const opps = await synthesizeOpportunities(config, repo, llm);
-    console.log(`Synthesized ${opps.length} opportunity dossiers (LLM: ${llm.enabled ? llm.provider : "$0 dossier_pack"}):\n`);
+    const synth = await synthesizeOpportunitiesDetailed(config, repo, synthLlm);
+    const opps = synth.opportunities;
+    console.log(
+      `Synthesized ${opps.length} opportunity dossiers (mode: ${synth.mode}; LLM: ${synthLlm.enabled ? `${synthLlm.provider}/${synthLlm.model}` : "$0 dossier_pack"}):\n`,
+    );
+    for (const w of synth.warnings) console.warn(`  ⚠️  ${w}`);
     for (let i = 0; i < opps.length; i++) {
       console.log(`${i + 1}. [${opps[i].convictionScore}/100] ${opps[i].title} (${opps[i].businessType})`);
       console.log(`   ${opps[i].oneLiner}`);
@@ -78,7 +99,9 @@ async function main() {
   }
 
   if (command === "pipeline") {
-    console.log(`🚀 Running full Signal Radar pipeline (LLM: ${llm.provider}/${llm.model})...\n`);
+    console.log(
+      `🚀 Running full Signal Radar pipeline (extract: ${extractLlm.enabled ? `${extractLlm.provider}/${extractLlm.model}` : "heuristic"}, synth: ${synthLlm.enabled ? `${synthLlm.provider}/${synthLlm.model}` : "dossier_pack"}, max ${llmClients.budget.max} LLM calls)...\n`,
+    );
     const report = await runFullPipeline(config, repo, {
       collectOptions: {
         pillars: pillarArg ? [pillarArg] : undefined,
@@ -92,11 +115,17 @@ async function main() {
       },
       notifyWebhooks: notify,
       exportMarkdown: true,
+      llmClients,
+      onPhase: (phase) => {
+        if (phase !== "collecting" && phase !== "done") console.log(`\n⏳ ${phase}...`);
+      },
     });
 
     console.log(
       `\n✨ Pipeline completed in ${(report.durationMs / 1000).toFixed(1)}s: +${report.totalInserted} raw → ${report.extractedCount} atoms (${report.extractionMode}) → ${report.clustersCount} clusters → ${report.opportunitiesCount} dossiers`,
     );
+    console.log(`🤖 LLM calls used: ${report.llm.callsUsed}/${report.llm.maxCalls} (extract: ${report.llm.extractModel}, synth: ${report.llm.synthModel})`);
+    for (const w of report.warnings) console.warn(`⚠️  ${w}`);
     if (report.exportPath) console.log(`📄 Exported report: ${report.exportPath}`);
     console.log("\nTop Opportunities:");
     for (let i = 0; i < Math.min(5, report.topOpportunities.length); i++) {
@@ -121,6 +150,8 @@ Usage:
   npm run sources                        List all 12-pillar collectors & active status
   npm run collect                        Collect live data from all configured sources
   npm run extract                        Extract atomic signals from unprocessed raw items
+  npm run extract -- --reextract-heuristic [--limit=N]
+                                         Upgrade existing heuristic atoms to LLM atoms
   npm run triangulate                    Cluster & score multi-pillar signal convergence
   npm run synthesize                     Generate ranked opportunity dossiers + prompt packs
   npm run pipeline                       Run full Collect -> Extract -> Triangulate -> Synthesize

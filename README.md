@@ -28,7 +28,7 @@ npm run dev         # Open interactive dashboard at http://localhost:3847
 
 - `npm run sources` — List all collectors, cost tiers, and configured status
 - `npm run collect` — Run live collectors (`--pillar=1_direct_pain` or `--collector=hn_algolia,cfpb_complaints`)
-- `npm run extract` — Extract structured signal atoms from raw items
+- `npm run extract` — Extract structured signal atoms from raw items (`-- --reextract-heuristic [--limit=N]` upgrades existing heuristic atoms to LLM atoms)
 - `npm run triangulate` — Cluster and score cross-pillar convergence
 - `npm run synthesize` — Generate ranked Opportunity Dossiers & Prompt Packs
 - `npm run pipeline` — Full end-to-end run + Markdown export (`--notify` sends Discord/Slack/Telegram digest)
@@ -46,6 +46,12 @@ Copy `.env.example` to `.env` and enable only what you want:
 - **Extra Free APIs:** `GITHUB_TOKEN`, `SAM_GOV_API_KEY`, `REGULATIONS_GOV_API_KEY`, `YOUTUBE_API_KEY`
 - **Free Push Digests:** `DISCORD_WEBHOOK_URL`, `SLACK_WEBHOOK_URL`, or `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`
 
+### LLM Cost Controls
+- `LLM_EXTRACT_MODEL` / `LLM_SYNTH_MODEL` — use a cheap model for bulk extraction and a stronger one for the ~10 dossier syntheses (both default to `LLM_MODEL`)
+- `LLM_EXTRACT_MODE=heuristic` — keep extraction at $0 and pay only for synthesis
+- `MAX_LLM_CALLS_PER_RUN` (default `80`) — hard per-run cap across extraction + synthesis; anything over budget falls back to the $0 heuristic/dossier pack
+- Transient LLM failures (429/5xx/timeouts) retry with exponential backoff + jitter; deterministic 4xx errors fail fast without burning credits
+
 ### Optional $1–$5 Pay-As-You-Go Power-Ups
 - `SERPER_API_KEY` — 2,500 free queries, then ~$1/1,000 (Canny/Reddit Google pain-dorks + live SERP saturation check)
 - `TWITTERAPI_IO_KEY` — ~$0.15 per 1,000 tweets (33× cheaper than X official API)
@@ -59,7 +65,14 @@ Zero external databases needed (uses Node 22's built-in `node:sqlite` with WAL m
 
 ```bash
 docker build -t signal-radar .
-docker run -p 3847:3847 -v $(pwd)/data:/app/data --env-file .env signal-radar
+docker run -p 3847:3847 -v signal-radar-data:/app/data --env-file .env signal-radar
 ```
+
+Production notes:
+- **Set `DASHBOARD_PASSWORD` before exposing the app publicly.** Browsers get an HTTP Basic Auth prompt (user `DASHBOARD_USER`, default `admin`); scripts can send `Authorization: Bearer <password>`. `GET /api/health` stays open but returns only `{"ok":true}` without credentials, so platform health checks keep working.
+- The container runs as the non-root `node` user (uid 1000) with a built-in `HEALTHCHECK`. If you bind-mount a host directory instead of a named volume, make sure it is writable by uid 1000.
+- `POST /api/run/{collect,analyze,pipeline}` return `202 Accepted` immediately and run in the background (no proxy 502/504 timeouts); poll `GET /api/jobs/current`. Add `?sync=true` (or `{"sync": true}`) to block until completion from scripts.
+- `SIGTERM`/`SIGINT` stop the cron, close the HTTP server, give a running job up to `SHUTDOWN_GRACE_MS` (default 10s) and close SQLite cleanly.
+- Default `CRON_SCHEDULE` is once daily (`0 8 * * *`, server timezone).
 
 See [docs/dynamic-context-atlas.md](docs/dynamic-context-atlas.md) and [docs/sources-catalog.json](docs/sources-catalog.json) for the full research catalog.

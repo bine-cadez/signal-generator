@@ -119,6 +119,27 @@ export function renderDashboardHtml(): string {
       background: #070a10; border: 1px solid var(--border); border-radius: 8px; padding: 12px;
       font-size: 12px; white-space: pre-wrap; max-height: 280px; overflow: auto; color: #cbd5e1; margin-top: 10px;
     }
+    .job-banner {
+      display: none; align-items: center; gap: 12px; flex-wrap: wrap;
+      background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--blue);
+      border-radius: var(--radius); padding: 11px 14px; margin-bottom: 16px; font-size: 13px;
+    }
+    .job-banner.show { display: flex; }
+    .job-banner.done { border-left-color: var(--accent); }
+    .job-banner.failed { border-left-color: var(--rose); }
+    .job-banner .spinner {
+      width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border);
+      border-top-color: var(--blue); animation: spin 0.9s linear infinite; flex: none;
+    }
+    .job-banner.done .spinner, .job-banner.failed .spinner { display: none; }
+    .job-banner .steps { display: flex; gap: 6px; flex-wrap: wrap; }
+    .job-banner .step { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+    .job-banner .step.active { color: var(--blue); border-color: var(--blue); }
+    .job-banner .step.complete { color: var(--accent); border-color: rgba(16, 185, 129, 0.5); }
+    .job-banner .job-text { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+    .job-banner .elapsed { color: var(--muted); font-variant-numeric: tabular-nums; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .job-banner .spinner { animation: none; } }
     .empty { text-align: center; padding: 48px 20px; color: var(--muted); background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); }
   </style>
 </head>
@@ -139,6 +160,13 @@ export function renderDashboardHtml(): string {
         <button id="btnPipeline" class="primary" onclick="triggerRun('pipeline')">▶ Run Full Pipeline</button>
       </div>
     </header>
+
+    <div id="jobBanner" class="job-banner" role="status" aria-live="polite">
+      <div class="spinner" aria-hidden="true"></div>
+      <div class="job-text" id="jobText"></div>
+      <div class="steps" id="jobSteps"></div>
+      <span class="elapsed" id="jobElapsed"></span>
+    </div>
 
     <div id="kpiGrid" class="kpi-grid"></div>
     <div id="pillarStrip" class="pillar-strip"></div>
@@ -188,9 +216,18 @@ export function renderDashboardHtml(): string {
     }
 
     async function api(path, opts) {
-      const res = await fetch(path, opts);
+      const res = await fetch(path, Object.assign({ credentials: 'same-origin' }, opts || {}));
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Request failed');
+      if (!res.ok) {
+        const msg = res.status === 401
+          ? 'Authentication required — reload the page and sign in'
+          : (typeof data.error === 'string' ? data.error : (data.error ? JSON.stringify(data.error) : 'Request failed (' + res.status + ')'));
+        const err = new Error(msg);
+        err.status = res.status;
+        err.data = data;
+        throw err;
+      }
+      data.__status = res.status;
       return data;
     }
 
@@ -228,7 +265,7 @@ export function renderDashboardHtml(): string {
       if (!o) return;
       const llmEl = document.getElementById('llmBadge');
       llmEl.textContent = o.llm.enabled
-        ? 'LLM: ' + o.llm.provider + ' (' + o.llm.model + ')'
+        ? 'LLM: ' + o.llm.provider + ' (synth ' + o.llm.synthModel + ' · extract ' + (o.llm.extractEnabled ? o.llm.extractModel : 'heuristic $0') + ' · ≤' + o.llm.maxCallsPerRun + ' calls/run)'
         : '$0 Mode: Deterministic + Prompt Packs';
 
       document.getElementById('kpiGrid').innerHTML = [
@@ -437,47 +474,175 @@ export function renderDashboardHtml(): string {
       const label = document.getElementById('wLabel').value.trim();
       const target = document.getElementById('wTarget').value.trim();
       if (!label || !target) return toast('Enter both label and target');
-      await api('/api/watch-targets', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, label, target }) });
-      toast('Added watch target!');
-      refreshAll();
-    }
-
-    async function delWatch(id) {
-      await api('/api/watch-targets/' + id, { method: 'DELETE' });
-      toast('Removed watch target');
-      refreshAll();
-    }
-
-    async function runSingleCollector(id) {
-      toast('Running collector ' + id + '...');
       try {
-        const r = await api('/api/run/collect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ collectorIds: [id] }) });
-        toast(id + ': fetched ' + r.fetched + ', +' + r.inserted + ' new');
-        await refreshAll();
-      } catch (e) { toast('Error: ' + e.message); }
-    }
-
-    async function triggerRun(kind) {
-      ['btnCollect', 'btnAnalyze', 'btnPipeline'].forEach((id) => { document.getElementById(id).disabled = true; });
-      toast(kind === 'pipeline' ? 'Running full 12-pillar collection + triangulation...' : 'Running ' + kind + '...');
-      try {
-        const res = await api('/api/run/' + kind, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-        if (kind === 'pipeline') {
-          toast('Done! +' + res.report.totalInserted + ' new signals → ' + res.report.clustersCount + ' clusters → ' + res.report.opportunitiesCount + ' dossiers');
-        } else if (kind === 'collect') {
-          toast('Collected ' + res.fetched + ' items (+' + res.inserted + ' new)');
-        } else {
-          toast('Triangulated ' + res.clustersCount + ' clusters → ' + res.opportunitiesCount + ' dossiers');
-        }
-        await refreshAll();
+        await api('/api/watch-targets', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, label, target }) });
+        toast('Added watch target!');
+        refreshAll();
       } catch (e) {
         toast('Error: ' + e.message);
-      } finally {
-        ['btnCollect', 'btnAnalyze', 'btnPipeline'].forEach((id) => { document.getElementById(id).disabled = false; });
       }
     }
 
-    refreshAll();
+    async function delWatch(id) {
+      try {
+        await api('/api/watch-targets/' + id, { method: 'DELETE' });
+        toast('Removed watch target');
+        refreshAll();
+      } catch (e) {
+        toast('Error: ' + e.message);
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // Background jobs: POST returns 202 Accepted; poll /api/jobs/current every 2s
+    // ---------------------------------------------------------------------
+    const JOB_STEPS = {
+      collect: ['collecting'],
+      analyze: ['extracting', 'triangulating', 'synthesizing'],
+      pipeline: ['collecting', 'extracting', 'triangulating', 'synthesizing'],
+      cron_pipeline: ['collecting', 'extracting', 'triangulating', 'synthesizing']
+    };
+    const JOB_LABEL = {
+      collect: 'Collecting live data',
+      analyze: 'Re-triangulating',
+      pipeline: 'Running full pipeline',
+      cron_pipeline: 'Scheduled pipeline run'
+    };
+    const RUN_BUTTONS = ['btnCollect', 'btnAnalyze', 'btnPipeline'];
+    let trackedJobId = null;
+    let pollTimer = null;
+    let elapsedTimer = null;
+    let bannerHideTimer = null;
+
+    function setRunButtons(disabled) {
+      RUN_BUTTONS.forEach((id) => { const el = document.getElementById(id); if (el) el.disabled = disabled; });
+    }
+
+    function fmtElapsed(fromIso, toIso) {
+      const ms = Math.max(0, (toIso ? Date.parse(toIso) : Date.now()) - Date.parse(fromIso));
+      const s = Math.floor(ms / 1000);
+      return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    }
+
+    function renderJobBanner(job) {
+      const banner = document.getElementById('jobBanner');
+      if (!job) { banner.className = 'job-banner'; return; }
+      clearTimeout(bannerHideTimer);
+      const steps = JOB_STEPS[job.kind] || [];
+      const activeIdx = job.status === 'completed' ? steps.length : steps.indexOf(job.phase);
+      banner.className = 'job-banner show' + (job.status === 'completed' ? ' done' : job.status === 'failed' ? ' failed' : '');
+      let text;
+      if (job.status === 'running') {
+        const phase = job.phase === 'queued' ? 'starting' : job.phase;
+        text = '<strong>' + esc(JOB_LABEL[job.kind] || job.kind) + '</strong> — ' + esc(phase) + '…';
+      } else if (job.status === 'completed') {
+        text = '<strong>✓ ' + esc(JOB_LABEL[job.kind] || job.kind) + ' finished.</strong> ' + esc(job.summary || '');
+      } else {
+        text = '<strong>✕ ' + esc(JOB_LABEL[job.kind] || job.kind) + ' failed.</strong> ' + esc(job.error || job.summary || 'Unknown error');
+      }
+      document.getElementById('jobText').innerHTML = text;
+      document.getElementById('jobSteps').innerHTML = steps.map((st, i) => {
+        const cls = job.status === 'completed' || i < activeIdx ? 'complete' : i === activeIdx && job.status === 'running' ? 'active' : '';
+        return '<span class="step ' + cls + '">' + esc(st) + '</span>';
+      }).join('');
+      document.getElementById('jobElapsed').textContent = fmtElapsed(job.startedAt, job.finishedAt);
+    }
+
+    function stopPolling() {
+      clearTimeout(pollTimer);
+      clearInterval(elapsedTimer);
+      pollTimer = null;
+      elapsedTimer = null;
+    }
+
+    function trackJob(job) {
+      trackedJobId = job.id;
+      setRunButtons(true);
+      renderJobBanner(job);
+      stopPolling();
+      let latest = job;
+      elapsedTimer = setInterval(() => {
+        document.getElementById('jobElapsed').textContent = fmtElapsed(latest.startedAt, null);
+      }, 1000);
+      const poll = async () => {
+        try {
+          const data = await api('/api/jobs/current');
+          if (data.currentJob && data.currentJob.id === trackedJobId) {
+            latest = data.currentJob;
+            renderJobBanner(latest);
+            pollTimer = setTimeout(poll, 2000);
+            return;
+          }
+          if (data.currentJob) {
+            // A different job is running now (e.g. cron fired) — follow it
+            trackJob(data.currentJob);
+            return;
+          }
+          const finished = data.lastJob && data.lastJob.id === trackedJobId ? data.lastJob : null;
+          onJobFinished(finished);
+        } catch (e) {
+          if (e.status === 401) { stopPolling(); toast(e.message); setRunButtons(false); return; }
+          pollTimer = setTimeout(poll, 4000); // transient network blip: back off and keep trying
+        }
+      };
+      pollTimer = setTimeout(poll, 2000);
+    }
+
+    async function onJobFinished(job) {
+      stopPolling();
+      trackedJobId = null;
+      setRunButtons(false);
+      if (job) {
+        renderJobBanner(job);
+        toast(job.status === 'completed' ? 'Done: ' + (job.summary || job.kind) : 'Job failed: ' + (job.error || 'unknown error'));
+        if (job.status === 'completed') {
+          bannerHideTimer = setTimeout(() => renderJobBanner(null), 12000);
+        }
+      } else {
+        renderJobBanner(null);
+      }
+      try { await refreshAll(); } catch (e) { toast('Refresh failed: ' + e.message); }
+    }
+
+    async function startJob(kind, body) {
+      try {
+        const res = await api('/api/run/' + kind, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body || {})
+        });
+        if (res.job && res.job.status === 'running') {
+          trackJob(res.job);
+        } else if (res.job) {
+          onJobFinished(res.job);
+        }
+      } catch (e) {
+        if (e.status === 409 && e.data && e.data.job) {
+          toast('A job is already running — showing its progress');
+          trackJob(e.data.job);
+          return;
+        }
+        toast('Error: ' + e.message);
+      }
+    }
+
+    function runSingleCollector(id) {
+      return startJob('collect', { collectorIds: [id] });
+    }
+
+    function triggerRun(kind) {
+      return startJob(kind, {});
+    }
+
+    async function resumeJobIfRunning() {
+      try {
+        const data = await api('/api/jobs/current');
+        if (data.currentJob) trackJob(data.currentJob);
+      } catch (e) { /* non-fatal */ }
+    }
+
+    refreshAll().catch((e) => toast('Load failed: ' + e.message));
+    resumeJobIfRunning();
   </script>
 </body>
 </html>`;

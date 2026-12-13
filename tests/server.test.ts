@@ -8,7 +8,7 @@ describe("Hono API & dashboard server", () => {
   it("serves dashboard HTML, overview, sources catalog, and watch-target CRUD", async () => {
     const db = openDatabase(":memory:");
     const repo = new SignalRepository(db);
-    const config = { ...loadConfig(), llmProvider: "none" as const };
+    const config = { ...loadConfig(), llmProvider: "none" as const, dashboardPassword: undefined };
     const { app } = createApp(config, repo);
 
     const homeRes = await app.request("/");

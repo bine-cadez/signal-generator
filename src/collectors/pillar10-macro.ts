@@ -88,7 +88,7 @@ export const fredMacroCollector: Collector = {
           pillar: "10_macro_supply_chain",
           defaultVectors: ["timing_trigger", "willingness_to_pay"],
           title: `[FRED ${direction} YoY] ${series.label} (${latest.val.toLocaleString()} as of ${latest.date})`,
-          body: `${series.label}: latest value ${latest.val.toLocaleString()} on ${latest.date} (period change ${momPct >= 0 ? "+" : ""}${momPct.toFixed(1)}%, YoY ${direction} vs ${yearAgo.val.toLocaleString()} on ${yearAgo.date}). Implication: ${series.meaning}.`,
+          body: `${series.label}: latest value ${latest.val.toLocaleString()} on ${latest.date} (period change ${momPct >= 0 ? "+" : ""}${momPct.toFixed(1)}%, YoY ${direction} vs ${yearAgo.val.toLocaleString()} on ${yearAgo.date}). ${series.meaning}.`,
           url: `https://fred.stlouisfed.org/series/${series.id}`,
           publishedAt: `${latest.date}T00:00:00Z`,
           engagementScore: Math.min(40, 15 + Math.abs(yoyPct) * 2),

@@ -2,9 +2,15 @@ import "dotenv/config";
 import path from "node:path";
 
 export type LlmProviderName = "gemini" | "openrouter" | "openai" | "anthropic" | "ollama" | "none";
+export type LlmExtractMode = "auto" | "heuristic";
 
 export interface AppConfig {
   port: number;
+  /** Optional bind address. Unset = Node default (all interfaces, dual-stack IPv4+IPv6). */
+  host?: string;
+  /** Optional dashboard/API password. When set, every route except GET /api/health requires auth. */
+  dashboardPassword?: string;
+  dashboardUser: string;
   dbPath: string;
   userAgent: string;
   cronSchedule: string;
@@ -13,6 +19,14 @@ export interface AppConfig {
   // LLM provider settings (all optional - $0 offline/prompt-pack mode works out of the box)
   llmProvider: LlmProviderName;
   llmModel: string;
+  /** Model used for Stage 2 atom extraction (defaults to llmModel). */
+  llmExtractModel: string;
+  /** Model used for Stage 4 dossier synthesis (defaults to llmModel). */
+  llmSynthModel: string;
+  /** "heuristic" keeps extraction at $0 even when an LLM is configured (LLM used only for synthesis). */
+  llmExtractMode: LlmExtractMode;
+  /** Hard cap on LLM calls per pipeline run (extraction + synthesis combined). */
+  maxLlmCallsPerRun: number;
   geminiApiKey?: string;
   openrouterApiKey?: string;
   openaiApiKey?: string;
@@ -88,21 +102,40 @@ function defaultModelFor(provider: LlmProviderName): string {
   }
 }
 
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+}
+
+function parseExtractMode(raw: string | undefined): LlmExtractMode {
+  return (raw || "").trim().toLowerCase() === "heuristic" ? "heuristic" : "auto";
+}
+
 export function loadConfig(): AppConfig {
   const detected = detectLlmProvider();
+  const stageModel = (raw: string | undefined) =>
+    detected.provider === "none" ? detected.model : (raw || "").trim() || detected.model;
   const dbPath = process.env.DB_PATH
     ? path.resolve(process.env.DB_PATH)
     : path.resolve(process.cwd(), "data", "signal-radar.db");
 
   return {
     port: Number(process.env.PORT || 3847),
+    host: process.env.HOST?.trim() || undefined,
+    dashboardPassword: process.env.DASHBOARD_PASSWORD || undefined,
+    dashboardUser: process.env.DASHBOARD_USER?.trim() || "admin",
     dbPath,
     userAgent: process.env.USER_AGENT || "SignalRadar/1.0 contact@signalradar.local",
-    cronSchedule: process.env.CRON_SCHEDULE || "0 */12 * * *",
+    cronSchedule: process.env.CRON_SCHEDULE || "0 8 * * *",
     enableCron: process.env.ENABLE_CRON === "true",
     maxItemsPerCollector: Number(process.env.MAX_ITEMS_PER_COLLECTOR || 25),
     llmProvider: detected.provider,
     llmModel: detected.model,
+    llmExtractModel: stageModel(process.env.LLM_EXTRACT_MODEL),
+    llmSynthModel: stageModel(process.env.LLM_SYNTH_MODEL),
+    llmExtractMode: parseExtractMode(process.env.LLM_EXTRACT_MODE),
+    maxLlmCallsPerRun: parsePositiveInt(process.env.MAX_LLM_CALLS_PER_RUN, 80),
     geminiApiKey: process.env.GEMINI_API_KEY || undefined,
     openrouterApiKey: process.env.OPENROUTER_API_KEY || undefined,
     openaiApiKey: process.env.OPENAI_API_KEY || undefined,

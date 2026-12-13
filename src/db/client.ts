@@ -11,7 +11,11 @@ export function openDatabase(dbPath: string): DatabaseSync {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   }
   const db = new sqlite.DatabaseSync(dbPath);
+  // Wait up to 5s on a locked DB (e.g. CLI + server touching the same file) instead of failing instantly
+  db.exec("PRAGMA busy_timeout = 5000;");
   db.exec("PRAGMA journal_mode = WAL;");
+  // NORMAL is durable across app crashes in WAL mode and much faster than FULL
+  db.exec("PRAGMA synchronous = NORMAL;");
   db.exec("PRAGMA foreign_keys = ON;");
   runMigrations(db);
   return db;

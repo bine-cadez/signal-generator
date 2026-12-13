@@ -1,5 +1,6 @@
 import type { RawItemInput } from "../types.js";
 import { fetchJson, mapWithConcurrency } from "../utils/http.js";
+import { checkPublicHttpUrl } from "../utils/net.js";
 import { stripHtml, truncate } from "../utils/text.js";
 import type { Collector } from "./types.js";
 
@@ -302,11 +303,15 @@ export const discourseForumsCollector: Collector = {
   },
   isConfigured: () => true,
   async collect({ config, repo, maxItems }) {
-    const customForums = repo.listWatchTargets("discourse_forum").map((t) => ({
-      name: t.label,
-      baseUrl: t.target.replace(/\/+$/, ""),
-      industry: "Custom Watched Community",
-    }));
+    const customForums = repo
+      .listWatchTargets("discourse_forum")
+      // Defense in depth against SSRF: only public http(s) forums are ever fetched
+      .filter((t) => checkPublicHttpUrl(t.target).ok)
+      .map((t) => ({
+        name: t.label,
+        baseUrl: t.target.replace(/\/+$/, ""),
+        industry: "Custom Watched Community",
+      }));
     const forums = [...config.discourseForums, ...customForums];
     const perForum = Math.max(4, Math.ceil(maxItems / forums.length));
     const items: RawItemInput[] = [];
@@ -327,7 +332,7 @@ export const discourseForumsCollector: Collector = {
               tags?: string[];
             }>;
           };
-        }>(`${forum.baseUrl}/top.json?period=weekly`, { userAgent: config.userAgent });
+        }>(`${forum.baseUrl}/top.json?period=weekly`, { userAgent: config.userAgent, publicOnly: true });
 
         for (const t of (data.topic_list?.topics ?? []).slice(0, perForum)) {
           items.push({

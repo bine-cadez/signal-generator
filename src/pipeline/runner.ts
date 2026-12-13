@@ -3,12 +3,14 @@ import path from "node:path";
 import { runCollectors, type RunCollectorsOptions } from "../collectors/index.js";
 import type { AppConfig } from "../config.js";
 import type { SignalRepository } from "../db/repository.js";
-import { createLlmClient } from "../llm/provider.js";
+import { budgetRemaining, createStageLlmClients, type StageLlmClients } from "../llm/provider.js";
 import type { CollectorRunResult, OpportunityDossier, TriangulatedCluster } from "../types.js";
 import { fetchText } from "../utils/http.js";
 import { extractSignals } from "./extractor.js";
-import { synthesizeOpportunities } from "./synthesizer.js";
+import { synthesizeOpportunitiesDetailed } from "./synthesizer.js";
 import { triangulateSignals } from "./triangulator.js";
+
+export type PipelinePhase = "collecting" | "extracting" | "triangulating" | "synthesizing" | "done";
 
 export interface FullPipelineReport {
   startedAt: string;
@@ -18,47 +20,94 @@ export interface FullPipelineReport {
   totalFetched: number;
   totalInserted: number;
   extractedCount: number;
-  extractionMode: "llm" | "heuristic";
+  extractionMode: "llm" | "heuristic" | "mixed";
+  extractionFallbackItems: number;
   clustersCount: number;
   opportunitiesCount: number;
+  synthesisMode: "llm" | "dossier_pack" | "mixed";
+  synthesisFallbackCount: number;
+  llm: {
+    extractModel: string;
+    synthModel: string;
+    callsUsed: number;
+    maxCalls: number;
+  };
+  warnings: string[];
   topOpportunities: OpportunityDossier[];
   exportPath?: string;
+}
+
+export interface FullPipelineOptions {
+  collectOptions?: RunCollectorsOptions;
+  skipCollect?: boolean;
+  notifyWebhooks?: boolean;
+  exportMarkdown?: boolean;
+  /** Called whenever the pipeline advances to a new stage (drives live dashboard status). */
+  onPhase?: (phase: PipelinePhase) => void;
+  /** Pre-built stage clients (tests / custom budgets). Defaults to createStageLlmClients(config). */
+  llmClients?: StageLlmClients;
+  /** Number of top clusters to synthesize (default 10). */
+  topClusters?: number;
 }
 
 export async function runFullPipeline(
   config: AppConfig,
   repo: SignalRepository,
-  options: {
-    collectOptions?: RunCollectorsOptions;
-    skipCollect?: boolean;
-    notifyWebhooks?: boolean;
-    exportMarkdown?: boolean;
-  } = {},
+  options: FullPipelineOptions = {},
 ): Promise<FullPipelineReport> {
   const startMs = Date.now();
   const startedAt = new Date().toISOString();
-  const llm = createLlmClient(config);
+  const clients = options.llmClients ?? createStageLlmClients(config);
+  const topClusters = options.topClusters ?? 10;
+  const warnings: string[] = [];
 
-  const collectorResults = options.skipCollect
-    ? []
-    : await runCollectors(config, repo, options.collectOptions);
+  let collectorResults: CollectorRunResult[] = [];
+  if (!options.skipCollect) {
+    options.onPhase?.("collecting");
+    collectorResults = await runCollectors(config, repo, options.collectOptions);
+  }
 
   const totalFetched = collectorResults.reduce((s, r) => s + r.fetched, 0);
   const totalInserted = collectorResults.reduce((s, r) => s + r.inserted, 0);
 
-  const extraction = await extractSignals(repo, llm);
+  // Reserve part of the shared per-run LLM budget for synthesizing the top clusters (at most half of
+  // it, so a small MAX_LLM_CALLS_PER_RUN still leaves room for LLM extraction).
+  options.onPhase?.("extracting");
+  const remaining = budgetRemaining(clients.budget);
+  const synthReserve = clients.synth.enabled ? Math.min(topClusters, Math.floor(remaining / 2)) : 0;
+  const extraction = await extractSignals(repo, clients.extract, {
+    llmCallLimit: Math.max(0, remaining - synthReserve),
+  });
+  warnings.push(...extraction.warnings);
+
+  options.onPhase?.("triangulating");
   const clusters: TriangulatedCluster[] = triangulateSignals(repo);
-  const opportunities = await synthesizeOpportunities(config, repo, llm);
+
+  options.onPhase?.("synthesizing");
+  const synthesis = await synthesizeOpportunitiesDetailed(config, repo, clients.synth, { topClusters });
+  const opportunities = synthesis.opportunities;
+  warnings.push(...synthesis.warnings);
 
   let exportPath: string | undefined;
   if (options.exportMarkdown !== false && opportunities.length > 0) {
-    exportPath = exportOpportunitiesMarkdown(opportunities, clusters);
+    try {
+      exportPath = exportOpportunitiesMarkdown(opportunities, clusters);
+    } catch (error) {
+      const msg = `Markdown export failed: ${error instanceof Error ? error.message : String(error)}`;
+      console.warn(`[pipeline] ${msg}`);
+      warnings.push(msg);
+    }
   }
 
   if (options.notifyWebhooks && opportunities.length > 0) {
-    await sendDigestWebhooks(config, opportunities.slice(0, 5)).catch(() => {});
+    await sendDigestWebhooks(config, opportunities.slice(0, 5)).catch((error) => {
+      const msg = `Digest webhook failed: ${error instanceof Error ? error.message.slice(0, 200) : String(error)}`;
+      console.warn(`[pipeline] ${msg}`);
+      warnings.push(msg);
+    });
   }
 
+  options.onPhase?.("done");
   return {
     startedAt,
     finishedAt: new Date().toISOString(),
@@ -68,8 +117,18 @@ export async function runFullPipeline(
     totalInserted,
     extractedCount: extraction.extracted,
     extractionMode: extraction.mode,
+    extractionFallbackItems: extraction.fallbackItems,
     clustersCount: clusters.length,
     opportunitiesCount: opportunities.length,
+    synthesisMode: synthesis.mode,
+    synthesisFallbackCount: synthesis.fallbackCount,
+    llm: {
+      extractModel: clients.extract.enabled ? clients.extract.model : "deterministic-heuristic",
+      synthModel: clients.synth.enabled ? clients.synth.model : "dossier_pack",
+      callsUsed: clients.budget.used,
+      maxCalls: clients.budget.max,
+    },
+    warnings,
     topOpportunities: opportunities.slice(0, 10),
     exportPath,
   };

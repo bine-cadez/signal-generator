@@ -1,52 +1,302 @@
-import { Hono } from "hono";
+import crypto from "node:crypto";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { getCollectorCatalog, runCollectors } from "../collectors/index.js";
 import type { AppConfig } from "../config.js";
 import type { SignalRepository } from "../db/repository.js";
-import { createLlmClient } from "../llm/provider.js";
-import { extractSignals } from "../pipeline/extractor.js";
-import { exportOpportunitiesMarkdown, runFullPipeline, type FullPipelineReport } from "../pipeline/runner.js";
-import { synthesizeOpportunities } from "../pipeline/synthesizer.js";
-import { triangulateSignals } from "../pipeline/triangulator.js";
-import { PILLAR_META, type PillarId } from "../types.js";
+import { createStageLlmClients } from "../llm/provider.js";
+import {
+  exportOpportunitiesMarkdown,
+  runFullPipeline,
+  type FullPipelineReport,
+  type PipelinePhase,
+} from "../pipeline/runner.js";
+import { PILLAR_META, type CollectorRunResult, type PillarId } from "../types.js";
+import { checkPublicHttpUrlResolved } from "../utils/net.js";
 import { renderDashboardHtml } from "../web/dashboard.js";
+import { dashboardAuth, isAuthorizedHeader } from "./security.js";
+
+export type JobKind = "collect" | "analyze" | "pipeline" | "cron_pipeline";
+export type JobPhase = "queued" | PipelinePhase;
+export type JobStatus = "running" | "completed" | "failed";
+
+export interface JobState {
+  id: string;
+  kind: JobKind;
+  status: JobStatus;
+  startedAt: string;
+  finishedAt: string | null;
+  phase: JobPhase;
+  summary: string | null;
+  error: string | null;
+  /** Compact result (heavy prompt packs stripped) — safe to poll every 2s. */
+  report: unknown;
+}
 
 export interface ServerState {
+  /** Kind of the running job (kept for backwards compatibility), or null. */
   runningJob: string | null;
+  currentJob: JobState | null;
+  lastJob: JobState | null;
   lastReport: FullPipelineReport | null;
   lastError: string | null;
 }
 
+export interface JobParams {
+  collectorIds?: string[];
+  pillars?: PillarId[];
+  maxItemsPerCollector?: number;
+  notifyWebhooks?: boolean;
+}
+
+interface JobOutcome {
+  summary: string;
+  /** Full payload returned to synchronous callers. */
+  full: Record<string, unknown>;
+  /** Compact payload stored on the job for polling. */
+  compact: unknown;
+}
+
+export type LaunchResult =
+  | { accepted: true; job: JobState; done: Promise<{ job: JobState; full: Record<string, unknown> | null }> }
+  | { accepted: false; conflict: JobState };
+
+const URL_TARGET_KINDS = new Set(["pricing_page", "rss_feed", "discourse_forum"]);
+
 const WatchTargetSchema = z.object({
   kind: z.enum(["pricing_page", "rss_feed", "discourse_forum", "subreddit", "ats_company"]),
-  label: z.string().min(1).max(120),
-  target: z.string().min(1).max(500),
+  label: z.string().trim().min(1).max(120),
+  target: z.string().trim().min(1).max(500),
 });
+
+const RunBodySchema = z
+  .object({
+    collectorIds: z.array(z.string().max(80)).max(100).optional(),
+    pillars: z.array(z.string().max(40)).max(20).optional(),
+    maxItemsPerCollector: z.number().int().min(1).max(200).optional(),
+    notifyWebhooks: z.boolean().optional(),
+    sync: z.boolean().optional(),
+  })
+  .passthrough();
+
+function publicJob(job: JobState | null): JobState | null {
+  return job ? { ...job } : null;
+}
+
+function compactReport(report: FullPipelineReport): unknown {
+  return {
+    ...report,
+    collectorResults: undefined,
+    collectorsOk: report.collectorResults.filter((r) => r.status === "ok").length,
+    collectorsFailed: report.collectorResults.filter((r) => r.status === "error").length,
+    topOpportunities: report.topOpportunities.map((o) => ({
+      id: o.id,
+      title: o.title,
+      convictionScore: o.convictionScore,
+      businessType: o.businessType,
+      synthesisMode: o.synthesisMode,
+    })),
+  };
+}
+
+function summarizeCollect(results: CollectorRunResult[]) {
+  return {
+    fetched: results.reduce((s, r) => s + r.fetched, 0),
+    inserted: results.reduce((s, r) => s + r.inserted, 0),
+    ok: results.filter((r) => r.status === "ok").length,
+    failed: results.filter((r) => r.status === "error").length,
+  };
+}
 
 export function createApp(config: AppConfig, repo: SignalRepository) {
   const app = new Hono();
   const state: ServerState = {
     runningJob: null,
+    currentJob: null,
+    lastJob: null,
     lastReport: null,
     lastError: null,
   };
 
+  async function executeJob(kind: JobKind, params: JobParams, setPhase: (p: JobPhase) => void): Promise<JobOutcome> {
+    if (kind === "collect") {
+      setPhase("collecting");
+      const results = await runCollectors(config, repo, {
+        collectorIds: params.collectorIds,
+        pillars: params.pillars,
+        maxItemsPerCollector: params.maxItemsPerCollector,
+      });
+      const totals = summarizeCollect(results);
+      return {
+        summary: `Collected ${totals.fetched} items (+${totals.inserted} new) from ${totals.ok} collector(s)${totals.failed ? `, ${totals.failed} failed` : ""}`,
+        full: { fetched: totals.fetched, inserted: totals.inserted, results },
+        compact: { ...totals, collectors: results.length },
+      };
+    }
+
+    const isAnalyze = kind === "analyze";
+    const report = await runFullPipeline(config, repo, {
+      skipCollect: isAnalyze,
+      exportMarkdown: !isAnalyze,
+      notifyWebhooks: kind === "cron_pipeline" ? params.notifyWebhooks ?? true : params.notifyWebhooks,
+      collectOptions: isAnalyze ? undefined : { pillars: params.pillars, collectorIds: params.collectorIds },
+      llmClients: createStageLlmClients(config),
+      onPhase: setPhase,
+    });
+    state.lastReport = report;
+    const warn = report.warnings.length ? ` (${report.warnings.length} warning(s))` : "";
+    if (isAnalyze) {
+      return {
+        summary: `Extracted ${report.extractedCount} atoms (${report.extractionMode}) → ${report.clustersCount} clusters → ${report.opportunitiesCount} dossiers${warn}`,
+        full: {
+          extracted: {
+            processed: report.extractedCount,
+            extracted: report.extractedCount,
+            mode: report.extractionMode,
+          },
+          clustersCount: report.clustersCount,
+          opportunitiesCount: report.opportunitiesCount,
+          warnings: report.warnings,
+          llm: report.llm,
+        },
+        compact: compactReport(report),
+      };
+    }
+    return {
+      summary: `+${report.totalInserted} new signals → ${report.extractedCount} atoms → ${report.clustersCount} clusters → ${report.opportunitiesCount} dossiers in ${(report.durationMs / 1000).toFixed(1)}s${warn}`,
+      full: { report },
+      compact: compactReport(report),
+    };
+  }
+
+  /** Start a background job. Only one job may run at a time. */
+  function launchJob(kind: JobKind, params: JobParams = {}): LaunchResult {
+    if (state.currentJob) return { accepted: false, conflict: { ...state.currentJob } };
+
+    const job: JobState = {
+      id: crypto.randomUUID(),
+      kind,
+      status: "running",
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      phase: "queued",
+      summary: null,
+      error: null,
+      report: null,
+    };
+    state.currentJob = job;
+    state.runningJob = kind;
+    state.lastError = null;
+
+    const setPhase = (phase: JobPhase) => {
+      job.phase = phase;
+    };
+
+    // Deferred via a microtask so callers receive the "accepted" response before heavy work begins.
+    const done = Promise.resolve()
+      .then(() => executeJob(kind, params, setPhase))
+      .then(
+        (outcome) => {
+          job.status = "completed";
+          job.phase = "done";
+          job.summary = outcome.summary;
+          job.report = outcome.compact;
+          return outcome.full;
+        },
+        (error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error);
+          job.status = "failed";
+          job.error = message;
+          job.summary = `Failed during ${job.phase}: ${message.slice(0, 200)}`;
+          state.lastError = message;
+          console.error(`[job] ${kind} ${job.id} failed during ${job.phase}:`, message);
+          return null;
+        },
+      )
+      .then((full) => {
+        job.finishedAt = new Date().toISOString();
+        state.lastJob = job;
+        state.currentJob = null;
+        state.runningJob = null;
+        return { job: { ...job }, full };
+      });
+
+    return { accepted: true, job: { ...job }, done };
+  }
+
+  async function handleRun(c: Context, kind: Exclude<JobKind, "cron_pipeline">) {
+    const raw = await c.req.json().catch(() => ({}));
+    const parsed = RunBodySchema.safeParse(raw ?? {});
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    const body = parsed.data;
+    const sync = c.req.query("sync") === "true" || body.sync === true;
+
+    const launched = launchJob(kind, {
+      collectorIds: body.collectorIds,
+      pillars: body.pillars as PillarId[] | undefined,
+      maxItemsPerCollector: body.maxItemsPerCollector,
+      notifyWebhooks: body.notifyWebhooks,
+    });
+    if (!launched.accepted) {
+      return c.json({ error: `Job already running: ${launched.conflict.kind}`, job: launched.conflict }, 409);
+    }
+
+    if (!sync) {
+      return c.json({ ok: true, accepted: true, job: launched.job }, 202);
+    }
+
+    const { job, full } = await launched.done;
+    if (job.status === "failed") {
+      return c.json({ ok: false, error: job.error, job }, 500);
+    }
+    return c.json({ ok: true, job, ...(full ?? {}) });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Auth (no-op unless DASHBOARD_PASSWORD is set)
+  // ---------------------------------------------------------------------------
+  app.use("*", dashboardAuth(config));
+
   app.get("/", (c) => c.html(renderDashboardHtml()));
 
   app.get("/api/health", (c) => {
-    const llm = createLlmClient(config);
+    const authorized = isAuthorizedHeader(c.req.header("authorization"), config);
+    if (!authorized) {
+      // Minimal, non-sensitive response for unauthenticated platform health checks
+      return c.json({ ok: true });
+    }
+    const clients = createStageLlmClients(config);
     return c.json({
       ok: true,
       runningJob: state.runningJob,
-      llm: { provider: llm.provider, model: llm.model, enabled: llm.enabled },
+      currentJob: publicJob(state.currentJob),
+      lastJob: state.lastJob ? { ...state.lastJob, report: undefined } : null,
+      llm: {
+        provider: clients.synth.provider,
+        model: config.llmModel,
+        enabled: clients.synth.enabled,
+        extractModel: clients.extract.model,
+        extractMode: config.llmExtractMode,
+        synthModel: clients.synth.model,
+        maxCallsPerRun: config.maxLlmCallsPerRun,
+      },
       cron: { enabled: config.enableCron, schedule: config.cronSchedule },
+      authEnabled: Boolean(config.dashboardPassword),
       lastError: state.lastError,
     });
   });
 
+  app.get("/api/jobs/current", (c) =>
+    c.json({
+      runningJob: state.runningJob,
+      currentJob: publicJob(state.currentJob),
+      lastJob: publicJob(state.lastJob),
+    }),
+  );
+
   app.get("/api/overview", (c) => {
     const stats = repo.getOverviewStats();
-    const llm = createLlmClient(config);
+    const clients = createStageLlmClients(config);
     const catalog = getCollectorCatalog(config);
     const configuredCount = catalog.filter((x) => x.configured).length;
     return c.json({
@@ -57,8 +307,18 @@ export function createApp(config: AppConfig, repo: SignalRepository) {
         configured: configuredCount,
         freeNoKey: catalog.filter((x) => x.costTier === "free_no_key").length,
       },
-      llm: { provider: llm.provider, model: llm.model, enabled: llm.enabled },
+      llm: {
+        provider: clients.synth.provider,
+        model: config.llmModel,
+        enabled: clients.synth.enabled,
+        extractModel: clients.extract.model,
+        extractEnabled: clients.extract.enabled,
+        synthModel: clients.synth.model,
+        maxCallsPerRun: config.maxLlmCallsPerRun,
+      },
       runningJob: state.runningJob,
+      currentJob: publicJob(state.currentJob),
+      lastJob: publicJob(state.lastJob),
       lastRunAt: state.lastReport?.finishedAt ?? null,
     });
   });
@@ -80,20 +340,20 @@ export function createApp(config: AppConfig, repo: SignalRepository) {
     const vector = c.req.query("vector") || undefined;
     const industry = c.req.query("industry") || undefined;
     const q = c.req.query("q") || undefined;
-    const limit = Math.min(500, Math.max(1, Number(c.req.query("limit") || 150)));
+    const limit = Math.min(500, Math.max(1, Number(c.req.query("limit") || 150) || 150));
     const atoms = repo.listSignalAtoms({ pillar, vector, industry, q, limit });
     return c.json({ count: atoms.length, atoms });
   });
 
   app.get("/api/clusters", (c) => {
-    const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") || 30)));
+    const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") || 30) || 30));
     const includeAtoms = c.req.query("includeAtoms") !== "false";
     const clusters = repo.listClusters(limit, includeAtoms);
     return c.json({ count: clusters.length, clusters });
   });
 
   app.get("/api/opportunities", (c) => {
-    const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") || 30)));
+    const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") || 30) || 30));
     const opportunities = repo.listOpportunities(limit);
     return c.json({ count: opportunities.length, opportunities });
   });
@@ -121,7 +381,29 @@ export function createApp(config: AppConfig, repo: SignalRepository) {
     if (!parsed.success) {
       return c.json({ error: parsed.error.flatten() }, 400);
     }
-    const created = repo.addWatchTarget(parsed.data.kind, parsed.data.label, parsed.data.target);
+    const { kind, label } = parsed.data;
+    let target = parsed.data.target;
+
+    if (URL_TARGET_KINDS.has(kind)) {
+      // SSRF protection: server-side fetches must only ever reach public http(s) hosts
+      const check = await checkPublicHttpUrlResolved(target);
+      if (!check.ok) {
+        return c.json({ error: `Rejected target URL: ${check.reason}` }, 400);
+      }
+      target = check.url.toString();
+    } else if (kind === "subreddit") {
+      target = target.replace(/^\/?r\//i, "");
+      if (!/^[A-Za-z0-9_]{2,32}$/.test(target)) {
+        return c.json({ error: "Subreddit must be 2-32 letters, digits or underscores (e.g. plumbing)" }, 400);
+      }
+    } else if (kind === "ats_company") {
+      if (!/^(greenhouse|lever|ashby):[A-Za-z0-9._-]{1,100}$/i.test(target)) {
+        return c.json({ error: "ATS target must look like greenhouse:slug, lever:slug or ashby:slug" }, 400);
+      }
+      target = target.replace(/^(\w+):/, (_m, ats: string) => `${ats.toLowerCase()}:`);
+    }
+
+    const created = repo.addWatchTarget(kind, label, target);
     return c.json({ target: created }, 201);
   });
 
@@ -132,87 +414,12 @@ export function createApp(config: AppConfig, repo: SignalRepository) {
     return c.json({ deleted });
   });
 
-  app.post("/api/run/collect", async (c) => {
-    if (state.runningJob) {
-      return c.json({ error: `Job already running: ${state.runningJob}` }, 409);
-    }
-    const body = (await c.req.json().catch(() => ({}))) as {
-      collectorIds?: string[];
-      pillars?: PillarId[];
-      maxItemsPerCollector?: number;
-    };
-    state.runningJob = "collect";
-    state.lastError = null;
-    try {
-      const results = await runCollectors(config, repo, {
-        collectorIds: body.collectorIds,
-        pillars: body.pillars,
-        maxItemsPerCollector: body.maxItemsPerCollector,
-      });
-      return c.json({
-        ok: true,
-        fetched: results.reduce((s, r) => s + r.fetched, 0),
-        inserted: results.reduce((s, r) => s + r.inserted, 0),
-        results,
-      });
-    } catch (error) {
-      state.lastError = error instanceof Error ? error.message : String(error);
-      return c.json({ error: state.lastError }, 500);
-    } finally {
-      state.runningJob = null;
-    }
-  });
+  // ---------------------------------------------------------------------------
+  // Jobs: async by default (202 Accepted + poll /api/jobs/current); `sync: true` or ?sync=true blocks
+  // ---------------------------------------------------------------------------
+  app.post("/api/run/collect", (c) => handleRun(c, "collect"));
+  app.post("/api/run/analyze", (c) => handleRun(c, "analyze"));
+  app.post("/api/run/pipeline", (c) => handleRun(c, "pipeline"));
 
-  app.post("/api/run/analyze", async (c) => {
-    if (state.runningJob) {
-      return c.json({ error: `Job already running: ${state.runningJob}` }, 409);
-    }
-    state.runningJob = "analyze";
-    state.lastError = null;
-    try {
-      const llm = createLlmClient(config);
-      const extracted = await extractSignals(repo, llm);
-      const clusters = triangulateSignals(repo);
-      const opportunities = await synthesizeOpportunities(config, repo, llm);
-      return c.json({
-        ok: true,
-        extracted,
-        clustersCount: clusters.length,
-        opportunitiesCount: opportunities.length,
-      });
-    } catch (error) {
-      state.lastError = error instanceof Error ? error.message : String(error);
-      return c.json({ error: state.lastError }, 500);
-    } finally {
-      state.runningJob = null;
-    }
-  });
-
-  app.post("/api/run/pipeline", async (c) => {
-    if (state.runningJob) {
-      return c.json({ error: `Job already running: ${state.runningJob}` }, 409);
-    }
-    const body = (await c.req.json().catch(() => ({}))) as {
-      pillars?: PillarId[];
-      collectorIds?: string[];
-      notifyWebhooks?: boolean;
-    };
-    state.runningJob = "pipeline";
-    state.lastError = null;
-    try {
-      const report = await runFullPipeline(config, repo, {
-        collectOptions: { pillars: body.pillars, collectorIds: body.collectorIds },
-        notifyWebhooks: body.notifyWebhooks,
-      });
-      state.lastReport = report;
-      return c.json({ ok: true, report });
-    } catch (error) {
-      state.lastError = error instanceof Error ? error.message : String(error);
-      return c.json({ error: state.lastError }, 500);
-    } finally {
-      state.runningJob = null;
-    }
-  });
-
-  return { app, state };
+  return { app, state, launchJob };
 }

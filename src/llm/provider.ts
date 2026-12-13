@@ -1,35 +1,84 @@
 import type { AppConfig, LlmProviderName } from "../config.js";
-import { fetchJson } from "../utils/http.js";
+import { fetchJson, HttpError } from "../utils/http.js";
 
 export interface LlmClient {
   readonly provider: LlmProviderName;
   readonly model: string;
   readonly enabled: boolean;
+  /** Shared per-run call budget (undefined = unlimited). */
+  readonly budget?: LlmCallBudget;
   completeJson<T>(systemPrompt: string, userPrompt: string, maxTokens?: number): Promise<T>;
 }
 
-export function createLlmClient(config: AppConfig): LlmClient {
-  const { llmProvider: provider, llmModel: model } = config;
-  const enabled = isProviderReady(config);
+/**
+ * Shared, mutable LLM call counter. Pass the same budget to several stage clients so the combined
+ * extraction + synthesis spend of one pipeline run can never exceed `max` calls.
+ */
+export interface LlmCallBudget {
+  readonly max: number;
+  used: number;
+}
+
+export function createLlmBudget(max: number): LlmCallBudget {
+  return { max: Math.max(0, Math.floor(max)), used: 0 };
+}
+
+export function budgetRemaining(budget: LlmCallBudget | undefined): number {
+  return budget ? Math.max(0, budget.max - budget.used) : Number.POSITIVE_INFINITY;
+}
+
+export class LlmBudgetExceededError extends Error {
+  constructor(max: number) {
+    super(`LLM call budget exhausted (MAX_LLM_CALLS_PER_RUN=${max})`);
+    this.name = "LlmBudgetExceededError";
+  }
+}
+
+export interface LlmClientOptions {
+  /** Use this model instead of config.llmModel. */
+  modelOverride?: string;
+  /** Convenience: create a private budget with this many calls (ignored if `budget` is given). */
+  maxCalls?: number;
+  /** Shared budget object (see createLlmBudget). */
+  budget?: LlmCallBudget;
+  /** Force a disabled client (e.g. LLM_EXTRACT_MODE=heuristic). */
+  disabled?: boolean;
+}
+
+/** LLM HTTP calls retry transient failures (429/5xx/timeouts) twice with backoff; 4xx fail fast. */
+const LLM_RETRIES = 2;
+
+export function createLlmClient(config: AppConfig, options: LlmClientOptions = {}): LlmClient {
+  const provider = config.llmProvider;
+  const model = options.modelOverride?.trim() || config.llmModel;
+  const enabled = !options.disabled && isProviderReady(config, model);
+  const budget = options.budget ?? (options.maxCalls !== undefined ? createLlmBudget(options.maxCalls) : undefined);
 
   return {
     provider,
-    model,
+    model: enabled ? model : options.disabled ? "deterministic-heuristic" : model,
     enabled,
+    budget,
     async completeJson<T>(systemPrompt: string, userPrompt: string, maxTokens = 2400): Promise<T> {
       if (!enabled) {
         throw new Error("No LLM provider configured");
       }
+      if (budget) {
+        if (budget.used >= budget.max) throw new LlmBudgetExceededError(budget.max);
+        budget.used++;
+      }
 
       let rawText = "";
       if (provider === "gemini") {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(config.geminiApiKey!)}`;
+        // API key travels in a header (not the query string) so it can never leak into error logs
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
         const res = await fetchJson<{
           candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
         }>(url, {
           method: "POST",
-          timeoutMs: 45_000,
-          headers: { "Content-Type": "application/json" },
+          timeoutMs: 60_000,
+          retries: LLM_RETRIES,
+          headers: { "Content-Type": "application/json", "x-goog-api-key": config.geminiApiKey! },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt }] },
             contents: [{ role: "user", parts: [{ text: userPrompt }] }],
@@ -47,34 +96,52 @@ export function createLlmClient(config: AppConfig): LlmClient {
             ? "https://openrouter.ai/api/v1/chat/completions"
             : "https://api.openai.com/v1/chat/completions";
         const apiKey = provider === "openrouter" ? config.openrouterApiKey! : config.openaiApiKey!;
-        const res = await fetchJson<{
-          choices?: Array<{ message?: { content?: string } }>;
-        }>(url, {
-          method: "POST",
-          timeoutMs: 45_000,
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${apiKey}`,
-            ...(provider === "openrouter" ? { "HTTP-Referer": "https://github.com/local/signal-radar", "X-Title": "Signal Radar" } : {}),
-          },
-          body: JSON.stringify({
+        const headers = {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+          ...(provider === "openrouter" ? { "HTTP-Referer": "https://github.com/local/signal-radar", "X-Title": "Signal Radar" } : {}),
+        };
+        const buildBody = (withResponseFormat: boolean) =>
+          JSON.stringify({
             model,
             temperature: 0.4,
             max_tokens: maxTokens,
-            response_format: { type: "json_object" },
+            ...(withResponseFormat ? { response_format: { type: "json_object" } } : {}),
             messages: [
-              { role: "system", content: systemPrompt },
+              { role: "system", content: withResponseFormat ? systemPrompt : `${systemPrompt}\nReturn ONLY valid JSON with no markdown fences.` },
               { role: "user", content: userPrompt },
             ],
-          }),
-        });
+          });
+        type ChatResponse = { choices?: Array<{ message?: { content?: string } }> };
+        let res: ChatResponse;
+        try {
+          res = await fetchJson<ChatResponse>(url, {
+            method: "POST",
+            timeoutMs: 60_000,
+            retries: LLM_RETRIES,
+            headers,
+            body: buildBody(true),
+          });
+        } catch (error) {
+          // Some models/routes reject JSON mode with HTTP 400 — retry once without it and rely on parseJsonLoose
+          if (!isResponseFormatRejection(error)) throw error;
+          console.warn(`[llm] ${provider}/${model} rejected response_format; retrying without JSON mode`);
+          res = await fetchJson<ChatResponse>(url, {
+            method: "POST",
+            timeoutMs: 60_000,
+            retries: LLM_RETRIES,
+            headers,
+            body: buildBody(false),
+          });
+        }
         rawText = res.choices?.[0]?.message?.content || "";
       } else if (provider === "anthropic") {
         const res = await fetchJson<{
           content?: Array<{ type: string; text?: string }>;
         }>("https://api.anthropic.com/v1/messages", {
           method: "POST",
-          timeoutMs: 45_000,
+          timeoutMs: 60_000,
+          retries: LLM_RETRIES,
           headers: {
             "Content-Type": "application/json",
             "x-api-key": config.anthropicApiKey!,
@@ -94,7 +161,8 @@ export function createLlmClient(config: AppConfig): LlmClient {
           `${config.ollamaBaseUrl.replace(/\/+$/, "")}/api/chat`,
           {
             method: "POST",
-            timeoutMs: 90_000,
+            timeoutMs: 120_000,
+            retries: LLM_RETRIES,
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               model,
@@ -110,12 +178,46 @@ export function createLlmClient(config: AppConfig): LlmClient {
         rawText = res.message?.content || "";
       }
 
+      if (!rawText.trim()) {
+        throw new Error(`Empty completion from ${provider}/${model}`);
+      }
       return parseJsonLoose<T>(rawText);
     },
   };
 }
 
-function isProviderReady(config: AppConfig): boolean {
+export interface StageLlmClients {
+  extract: LlmClient;
+  synth: LlmClient;
+  budget: LlmCallBudget;
+}
+
+/**
+ * Build the per-run pair of stage clients sharing ONE call budget (MAX_LLM_CALLS_PER_RUN):
+ * - extract: LLM_EXTRACT_MODEL (disabled when LLM_EXTRACT_MODE=heuristic → $0 extraction)
+ * - synth:   LLM_SYNTH_MODEL
+ */
+export function createStageLlmClients(config: AppConfig, budget = createLlmBudget(config.maxLlmCallsPerRun)): StageLlmClients {
+  return {
+    extract: createLlmClient(config, {
+      modelOverride: config.llmExtractModel,
+      budget,
+      disabled: config.llmExtractMode === "heuristic",
+    }),
+    synth: createLlmClient(config, { modelOverride: config.llmSynthModel, budget }),
+    budget,
+  };
+}
+
+function isResponseFormatRejection(error: unknown): boolean {
+  return (
+    error instanceof HttpError &&
+    error.status === 400 &&
+    /response_format|json_object|json mode|json_schema|structured output/i.test(error.body)
+  );
+}
+
+function isProviderReady(config: AppConfig, model: string): boolean {
   switch (config.llmProvider) {
     case "gemini":
       return Boolean(config.geminiApiKey);
@@ -126,7 +228,7 @@ function isProviderReady(config: AppConfig): boolean {
     case "anthropic":
       return Boolean(config.anthropicApiKey);
     case "ollama":
-      return Boolean(config.llmModel && config.llmModel !== "deterministic-heuristic");
+      return Boolean(model && model !== "deterministic-heuristic");
     default:
       return false;
   }

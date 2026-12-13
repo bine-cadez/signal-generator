@@ -1,54 +1,106 @@
 import type { AppConfig } from "../config.js";
 import type { SignalRepository } from "../db/repository.js";
-import type { LlmClient } from "../llm/provider.js";
+import { LlmBudgetExceededError, type LlmClient } from "../llm/provider.js";
 import {
   PILLAR_META,
   type OpportunityDossier,
   type SignalAtomRecord,
   type TriangulatedCluster,
 } from "../types.js";
-import { fetchJson } from "../utils/http.js";
+import { fetchJson, mapWithConcurrency } from "../utils/http.js";
 import { truncate } from "../utils/text.js";
+
+const LLM_SYNTH_CONCURRENCY = 3;
 
 export interface SynthesizeOptions {
   topClusters?: number;
   forceDossierPack?: boolean;
 }
 
+export interface SynthesizeResult {
+  opportunities: OpportunityDossier[];
+  mode: "llm" | "dossier_pack" | "mixed";
+  llmCount: number;
+  /** Clusters that fell back to the offline dossier pack although LLM synthesis was requested. */
+  fallbackCount: number;
+  warnings: string[];
+}
+
+/** Backwards-compatible wrapper returning only the saved dossiers. */
 export async function synthesizeOpportunities(
   config: AppConfig,
   repo: SignalRepository,
   llm: LlmClient,
   options: SynthesizeOptions = {},
 ): Promise<OpportunityDossier[]> {
+  return (await synthesizeOpportunitiesDetailed(config, repo, llm, options)).opportunities;
+}
+
+export async function synthesizeOpportunitiesDetailed(
+  config: AppConfig,
+  repo: SignalRepository,
+  llm: LlmClient,
+  options: SynthesizeOptions = {},
+): Promise<SynthesizeResult> {
+  const useLlm = llm.enabled && !options.forceDossierPack;
+  const result: SynthesizeResult = {
+    opportunities: [],
+    mode: useLlm ? "llm" : "dossier_pack",
+    llmCount: 0,
+    fallbackCount: 0,
+    warnings: [],
+  };
   const clusters = repo.listClusters(options.topClusters ?? 10, true);
-  if (clusters.length === 0) return [];
+  if (clusters.length === 0) return result;
 
   const saturationAtoms = repo.listSignalAtoms({ vector: "market_saturation", limit: 120 });
-  const useLlm = llm.enabled && !options.forceDossierPack;
-  const dossiers: Array<Omit<OpportunityDossier, "id" | "createdAt">> = [];
+  const eligible = clusters.filter((c) => (c.atoms?.length ?? 0) > 0);
+  let budgetExhausted = false;
+  let budgetWarned = false;
 
-  for (const cluster of clusters) {
-    const atoms = cluster.atoms ?? [];
-    if (atoms.length === 0) continue;
+  const dossiers = await mapWithConcurrency(
+    eligible,
+    useLlm ? LLM_SYNTH_CONCURRENCY : 4,
+    async (cluster): Promise<Omit<OpportunityDossier, "id" | "createdAt">> => {
+      const atoms = cluster.atoms ?? [];
+      const saturationSummary = await runSaturationCheck(config, cluster, saturationAtoms);
+      const promptPack = buildPromptPack(cluster, atoms, saturationSummary);
 
-    const saturationSummary = await runSaturationCheck(config, cluster, saturationAtoms);
-    const promptPack = buildPromptPack(cluster, atoms, saturationSummary);
-
-    if (useLlm) {
-      try {
-        const synthesized = await synthesizeWithLlm(cluster, atoms, saturationSummary, promptPack, llm);
-        dossiers.push(synthesized);
-        continue;
-      } catch {
-        // Cleanly fall back to rich evidence dossier pack on LLM timeout/error
+      if (useLlm && !budgetExhausted) {
+        try {
+          const synthesized = await synthesizeWithLlm(cluster, atoms, saturationSummary, promptPack, llm);
+          result.llmCount++;
+          return synthesized;
+        } catch (error) {
+          // Cleanly fall back to the evidence dossier pack on LLM timeout/error/budget exhaustion
+          if (error instanceof LlmBudgetExceededError) {
+            budgetExhausted = true;
+            if (!budgetWarned) {
+              budgetWarned = true;
+              const msg = `${error.message}; remaining clusters use the $0 dossier pack.`;
+              console.warn(`[synthesize] ${msg}`);
+              result.warnings.push(msg);
+            }
+          } else {
+            const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").slice(0, 240);
+            console.warn(
+              `[synthesize] LLM synthesis failed for cluster #${cluster.id} "${truncate(cluster.title, 60)}" (${llm.provider}/${llm.model}); using dossier pack: ${reason}`,
+            );
+            if (result.warnings.length < 10) result.warnings.push(`Cluster #${cluster.id}: ${reason}`);
+          }
+        }
       }
-    }
 
-    dossiers.push(buildOfflineDossierPack(cluster, atoms, saturationSummary, promptPack));
+      if (useLlm) result.fallbackCount++;
+      return buildOfflineDossierPack(cluster, atoms, saturationSummary, promptPack);
+    },
+  );
+
+  if (useLlm && result.fallbackCount > 0) {
+    result.mode = result.llmCount > 0 ? "mixed" : "dossier_pack";
   }
-
-  return repo.saveOpportunities(dossiers, true);
+  result.opportunities = repo.saveOpportunities(dossiers, true);
+  return result;
 }
 
 async function runSaturationCheck(
@@ -95,8 +147,9 @@ async function runSaturationCheck(
       if (topResults.length) {
         notes.push(`Live SERP incumbents: ${topResults.join(" | ")}.`);
       }
-    } catch {
-      // Optional check; ignore errors
+    } catch (error) {
+      // Optional check; never blocks synthesis
+      console.warn(`[synthesize] Serper saturation check failed: ${error instanceof Error ? error.message.slice(0, 160) : String(error)}`);
     }
   }
 
@@ -165,8 +218,9 @@ Return strict JSON matching:
     saturationCheck: saturationSummary,
     devilsAdvocateRisks: result.devilsAdvocateRisks?.length ? result.devilsAdvocateRisks : fallback.devilsAdvocateRisks,
     evidenceLinks: fallback.evidenceLinks,
+    // The LLM may not exceed the evidence-based ceiling (e.g. no pain AND no WTP atoms → < 75)
     convictionScore: Number.isFinite(result.convictionScore)
-      ? Math.max(0, Math.min(100, Number(result.convictionScore)))
+      ? Math.round(Math.max(0, Math.min(evidenceConvictionCeiling(cluster, atoms), Number(result.convictionScore))))
       : fallback.convictionScore,
     synthesisMode: "llm",
     promptPack,
@@ -215,16 +269,7 @@ function buildOfflineDossierPack(
           .join(" | ")
       : `Indirect spend inferred via ${cluster.atomCount} active threads in ${primaryIndustry}; validate willingness-to-pay directly with 10 target buyers before building.`;
 
-  const conviction = Math.min(
-    94,
-    Math.round(
-      28 +
-        cluster.pillarCount * 12 +
-        cluster.vectorCount * 10 +
-        Math.min(18, cluster.atomCount * 2) +
-        (painAtoms.length > 0 && wtpAtoms.length > 0 ? 10 : 0),
-    ),
-  );
+  const conviction = computeOfflineConviction(cluster, atoms);
 
   return {
     clusterId: cluster.id,
@@ -254,6 +299,58 @@ function buildOfflineDossierPack(
     synthesisMode: "dossier_pack",
     promptPack,
   };
+}
+
+/**
+ * Evidence ceiling for conviction. 80+ requires genuine convergence:
+ * - no pain_friction AND no willingness_to_pay atoms → max 72
+ * - missing one of the two → max 82
+ * - only 2 atoms → max 66; single source → max 70
+ */
+export function evidenceConvictionCeiling(cluster: TriangulatedCluster, atoms: SignalAtomRecord[]): number {
+  const hasPain = atoms.some((a) => a.signalVector === "pain_friction");
+  const hasWtp = atoms.some((a) => a.signalVector === "willingness_to_pay");
+  const atomCount = Math.max(atoms.length, 0);
+  const sources = new Set(atoms.map((a) => a.source)).size;
+  let ceiling = 92;
+  if (!hasPain && !hasWtp) ceiling = Math.min(ceiling, 72);
+  else if (!hasPain || !hasWtp) ceiling = Math.min(ceiling, 82);
+  if (atomCount <= 2) ceiling = Math.min(ceiling, 66);
+  if (sources <= 1) ceiling = Math.min(ceiling, 70);
+  if (cluster.pillarCount <= 1) ceiling = Math.min(ceiling, 68);
+  return ceiling;
+}
+
+/**
+ * Calibrated offline conviction (0-100). Rewards orthogonal pillars/vectors and Pain × WTP overlap,
+ * penalizes thin clusters and single-vector saturation (e.g. 8 hiring ads and nothing else).
+ */
+export function computeOfflineConviction(cluster: TriangulatedCluster, atoms: SignalAtomRecord[]): number {
+  const n = Math.max(1, atoms.length);
+  const vectorCounts = new Map<string, number>();
+  for (const a of atoms) vectorCounts.set(a.signalVector, (vectorCounts.get(a.signalVector) ?? 0) + 1);
+  const hasPain = (vectorCounts.get("pain_friction") ?? 0) > 0;
+  const hasWtp = (vectorCounts.get("willingness_to_pay") ?? 0) > 0;
+  const hasTrigger = (vectorCounts.get("timing_trigger") ?? 0) > 0;
+  const dominantShare = Math.max(...vectorCounts.values()) / n;
+  const distinctSources = new Set(atoms.map((a) => a.source)).size;
+  const avgUrgency = atoms.reduce((s, a) => s + a.urgencyScore, 0) / n;
+
+  let score =
+    18 +
+    Math.min(4, cluster.pillarCount) * 9 +
+    Math.min(4, vectorCounts.size) * 7 +
+    Math.min(10, atoms.length * 1.25) +
+    Math.min(3, distinctSources) * 2 +
+    (avgUrgency - 3) * 2;
+  if (hasPain && hasWtp) score += 12;
+  if (hasTrigger && (hasPain || hasWtp)) score += 4;
+
+  if (atoms.length <= 2) score -= 10;
+  if (atoms.length >= 4 && dominantShare >= 0.8) score -= 8; // single-vector saturation
+  else if (dominantShare >= 0.65) score -= 4;
+
+  return Math.round(Math.max(5, Math.min(evidenceConvictionCeiling(cluster, atoms), score)));
 }
 
 export function buildPromptPack(

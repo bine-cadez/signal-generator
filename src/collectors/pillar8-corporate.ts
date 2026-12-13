@@ -53,7 +53,7 @@ export const secEdgarFormDCollector: Collector = {
         pillar: "8_corporate_capital" as const,
         defaultVectors: ["timing_trigger" as const, "willingness_to_pay" as const],
         title: `[SEC Form D Raise] ${name} (${loc})`,
-        body: `Private capital raise filed via SEC Form D by ${name} in ${loc} on ${s.file_date || "recent"}. SIC codes: ${(s.sics ?? []).join(", ") || "Private"}. Early indicator of capital flowing into this niche.`,
+        body: `Private capital raise filed via SEC Form D by ${name} in ${loc} on ${s.file_date || "recent"}. SIC codes: ${(s.sics ?? []).join(", ") || "Private"}.`,
         url,
         publishedAt: s.file_date ? `${s.file_date}T00:00:00Z` : undefined,
         engagementScore: 20,

@@ -1,5 +1,6 @@
 import type { RawItemInput } from "../types.js";
 import { fetchJson, fetchText, mapWithConcurrency } from "../utils/http.js";
+import { checkPublicHttpUrl } from "../utils/net.js";
 import { sha256, stripHtml, truncate } from "../utils/text.js";
 import type { Collector } from "./types.js";
 
@@ -123,8 +124,14 @@ export const websiteChangeMonitorCollector: Collector = {
     const items: RawItemInput[] = [];
 
     await mapWithConcurrency(targets, 3, async (t) => {
+      // Defense in depth against SSRF: re-validate stored targets before every server-side fetch
+      const safety = checkPublicHttpUrl(t.target);
+      if (!safety.ok) {
+        console.warn(`[website_change_monitor] Skipping unsafe watch target #${t.id}: ${safety.reason}`);
+        return;
+      }
       try {
-        const html = await fetchText(t.target, { userAgent: config.userAgent, timeoutMs: 10_000 });
+        const html = await fetchText(t.target, { userAgent: config.userAgent, timeoutMs: 10_000, publicOnly: true });
         const clean = stripHtml(html).slice(0, 6000);
         // Extract dollar / pricing / tier sentences for stable diffing (ignores dynamic CSRF tokens/timestamps)
         const pricingLines = clean

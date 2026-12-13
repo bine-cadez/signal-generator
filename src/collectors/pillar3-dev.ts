@@ -203,7 +203,7 @@ export const npmVelocityCollector: Collector = {
       "playwright",
       "stripe",
       "drizzle-orm",
-      "langgraph",
+      "@langchain/langgraph",
       "n8n",
       "supabase",
       "puppeteer",
@@ -222,15 +222,16 @@ export const npmVelocityCollector: Collector = {
           pillar: "3_dev_friction",
           defaultVectors: ["capability_enabler", "willingness_to_pay"],
           title: `[npm Velocity] ${pkg}: ${data.downloads.toLocaleString()} weekly downloads`,
-          body: `Package ${pkg} logged ${data.downloads.toLocaleString()} downloads between ${data.start} and ${data.end}. High real-world developer adoption creates ecosystem tooling, hosting, observability, and template demand.`,
+          // Keep the body package-specific: shared template prose made unrelated packages cluster together
+          body: `${pkg}: ${data.downloads.toLocaleString()} npm downloads (${data.start} to ${data.end}).`,
           url: `https://www.npmjs.com/package/${pkg}`,
           publishedAt: new Date().toISOString(),
           engagementScore: Math.log10(Math.max(10, data.downloads)) * 10,
           industryHint: "AI, DevTools & Cloud Infra",
-          metadata: data,
+          metadata: { ...data, package: pkg },
         });
-      } catch {
-        // Ignore single package fetch failure
+      } catch (error) {
+        console.warn(`[npm_velocity] ${pkg}: ${error instanceof Error ? error.message.slice(0, 140) : String(error)}`);
       }
     });
 
