@@ -1,0 +1,491 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-14T01:45:00.000Z",
+  "title": "Design System: Signal Radar",
+  "extensions": {
+    "colorMeta": {
+      "shell-bg": {
+        "role": "primary",
+        "displayName": "Shell Forest",
+        "canonical": "#143328",
+        "description": "Sticky top application bar and toast notification background; the sole dark structural band on the desk.",
+        "tonalRamp": ["#0f1e18", "#21392f", "#3a574b", "#57776a", "#7c9a8d", "#a5beb3", "#cbdcd5", "#ebf4f0"]
+      },
+      "shell-hover": {
+        "role": "primary",
+        "displayName": "Shell Forest Hover",
+        "canonical": "#1d4638",
+        "description": "Hover background for ghost shell buttons inside the dark top bar.",
+        "tonalRamp": ["#0c1f18", "#1b3a2f", "#33594b", "#4f7969", "#759c8d", "#a0c0b3", "#c8ddd4", "#e9f5f0"]
+      },
+      "shell-active": {
+        "role": "primary",
+        "displayName": "Shell Forest Active",
+        "canonical": "#235443",
+        "description": "Brand emblem badge surface inside the top shell bar.",
+        "tonalRamp": ["#082018", "#163b2e", "#2d5a4a", "#4a7a68", "#709e8c", "#9cc1b2", "#c5ded4", "#e8f6ef"]
+      },
+      "shell-rule": {
+        "role": "primary",
+        "displayName": "Shell Rule",
+        "canonical": "#254f3f",
+        "description": "Topbar bottom hairline, shell button outlines, action group divider, and narrow-screen wrapped nav separator.",
+        "tonalRamp": ["#0b1f17", "#1a3a2e", "#325949", "#4f7968", "#759d8b", "#9fc0b2", "#c7ded3", "#e9f5ef"]
+      },
+      "shell-ink": {
+        "role": "primary",
+        "displayName": "Shell Ivory",
+        "canonical": "#f7f5f0",
+        "description": "Primary foreground text and active tab labels inside the dark forest shell and toasts (12.57:1 on Shell Forest).",
+        "tonalRamp": ["#1b1a19", "#343330", "#51504c", "#706e6a", "#94928e", "#b9b7b4", "#d8d7d5", "#f2f2f0"]
+      },
+      "shell-muted": {
+        "role": "primary",
+        "displayName": "Shell Sage",
+        "canonical": "#b2cbbd",
+        "description": "Inactive navigation tab labels and count badges on dark forest chrome, tinted from shell green rather than gray (7.93:1 on Shell Forest).",
+        "tonalRamp": ["#131d18", "#27372e", "#41554a", "#5e7568", "#82988c", "#aabdb2", "#cfdbd4", "#edf4f0"]
+      },
+      "shell-cta-bg": {
+        "role": "primary",
+        "displayName": "Shell Parchment CTA",
+        "canonical": "#efe8d8",
+        "description": "High-contrast light fill for the isolated Run Pipeline shell action, active nav tab bottom bar, and dark-shell focus-visible ring.",
+        "tonalRamp": ["#1d1a14", "#373228", "#554f43", "#746e60", "#989284", "#bcb7ab", "#dbd7cf", "#f3f2ed"]
+      },
+      "shell-cta-hover": {
+        "role": "primary",
+        "displayName": "Shell Parchment Hover",
+        "canonical": "#ffffff",
+        "description": "Hover fill for the Run Pipeline action inside the dark shell.",
+        "tonalRamp": ["#1b1b1b", "#333333", "#505050", "#6f6f6f", "#929292", "#b7b7b7", "#d7d7d7", "#f2f2f2"]
+      },
+      "shell-cta-ink": {
+        "role": "primary",
+        "displayName": "Shell CTA Ink",
+        "canonical": "#122d23",
+        "description": "Dark forest label ink on the Shell Parchment CTA (12.07:1 on Shell Parchment CTA).",
+        "tonalRamp": ["#111e19", "#233830", "#3c564c", "#59766a", "#7e998e", "#a7beb3", "#ccdcd5", "#ebf4f0"]
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Newsprint Ground",
+        "canonical": "#f5f2eb",
+        "description": "Root page canvas behind all workspace containers.",
+        "tonalRamp": ["#1c1a18", "#34332e", "#52504a", "#716e68", "#94928c", "#b9b7b2", "#d9d7d4", "#f2f2f0"]
+      },
+      "rail": {
+        "role": "neutral",
+        "displayName": "Parchment Rail",
+        "canonical": "#efece3",
+        "description": "Pipeline funnel strip, sticky left index rail, full-width view filter bars, and skeleton shimmer base.",
+        "tonalRamp": ["#1c1b17", "#35332d", "#525049", "#716f67", "#95928a", "#b9b7b1", "#d9d7d3", "#f2f2ef"]
+      },
+      "rail-hover": {
+        "role": "neutral",
+        "displayName": "Parchment Hover",
+        "canonical": "#e7e3d8",
+        "description": "Hover highlight for unselected index rail rows and pipeline funnel nodes.",
+        "tonalRamp": ["#1c1a16", "#35332c", "#535047", "#726e65", "#959289", "#bab7af", "#d9d7d2", "#f3f2ef"]
+      },
+      "sheet": {
+        "role": "neutral",
+        "displayName": "Tear-Sheet White",
+        "canonical": "#ffffff",
+        "description": "Primary reading plane, selected rail row, full-width ledger panels, watch form card, floating portals, inputs, and default buttons.",
+        "tonalRamp": ["#1b1b1b", "#333333", "#505050", "#6f6f6f", "#929292", "#b7b7b7", "#d7d7d7", "#f2f2f2"]
+      },
+      "sheet-subtle": {
+        "role": "neutral",
+        "displayName": "Sheet Subtle",
+        "canonical": "#faf8f4",
+        "description": "Collapsible 12-pillar tray, vector coverage strip, table headers, view toolbars, drawer header, popover formula notes, neutral tags, and table row hover tint.",
+        "tonalRamp": ["#1b1a19", "#343330", "#51504c", "#706e6b", "#94928f", "#b8b7b4", "#d8d7d5", "#f2f2f0"]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Ledger Rule",
+        "canonical": "#dcd6c8",
+        "description": "Standard 1px structural border separating paper planes, two-column ledger cells, table rows, receipts, and section dividers.",
+        "tonalRamp": ["#1d1a15", "#36322a", "#544f44", "#746e62", "#979286", "#bbb7ad", "#dad7d0", "#f3f2ee"]
+      },
+      "rule-strong": {
+        "role": "neutral",
+        "displayName": "Ledger Rule Strong",
+        "canonical": "#c2b9a8",
+        "description": "Higher-contrast 1px border for interactive inputs, secondary buttons, filter pills, table header underlines, dashed empty states, score meter tracks, and scrollbars.",
+        "tonalRamp": ["#1e1a13", "#383227", "#564f41", "#766e5e", "#999182", "#bdb7aa", "#dbd7ce", "#f4f1ec"]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink Primary",
+        "canonical": "#171a18",
+        "description": "Headings, dossier verdicts, table primary text, and interactive button labels (17.54:1 on Tear-Sheet White).",
+        "tonalRamp": ["#191b1a", "#313432", "#4d514e", "#6c706d", "#909391", "#b5b8b6", "#d6d8d7", "#f1f2f1"]
+      },
+      "ink-2": {
+        "role": "neutral",
+        "displayName": "Ink Secondary",
+        "canonical": "#3d4540",
+        "description": "Analytical ledger paragraphs, risk bullets, popover copy, form labels, and neutral tag text (9.89:1 on Tear-Sheet White).",
+        "tonalRamp": ["#181c19", "#2e3531", "#4a524d", "#68716c", "#8c958f", "#b2b9b5", "#d4d9d6", "#f0f2f1"]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Ink Muted",
+        "canonical": "#565f58",
+        "description": "Metadata captions, placeholders, timestamps, receipt hostnames, table column headers, and resting ? button glyph (6.62:1 on Tear-Sheet White).",
+        "tonalRamp": ["#181c19", "#2e3530", "#4a524c", "#68716a", "#8c958e", "#b2bab4", "#d4d9d5", "#f0f3f0"]
+      },
+      "forest": {
+        "role": "primary",
+        "displayName": "Forest Primary",
+        "canonical": "#165b42",
+        "description": "Primary daylight action buttons, active filter pills, strong Conviction scores (75-92), Money / WTP vector indicators, active links, OK collector status, pillar bars, and focus-visible rings (8.05:1 with white).",
+        "tonalRamp": ["#022115", "#073d2a", "#1e5d45", "#3d7d62", "#66a186", "#94c4ad", "#c0e0d1", "#e5f7ee"]
+      },
+      "forest-hover": {
+        "role": "primary",
+        "displayName": "Forest Hover",
+        "canonical": "#114733",
+        "description": "Hover fill and border for daylight primary buttons.",
+        "tonalRamp": ["#072016", "#143b2c", "#2b5b47", "#487b64", "#6f9e88", "#9bc2af", "#c5dfd2", "#e7f6ee"]
+      },
+      "forest-deep": {
+        "role": "primary",
+        "displayName": "Forest Deep",
+        "canonical": "#0e3828",
+        "description": "High-contrast text inside soft forest badges, inline citations, completed job steps, active filter banner, and text selection (11.20:1 on Forest Soft).",
+        "tonalRamp": ["#0c1f17", "#1b3a2d", "#335948", "#507966", "#769c8a", "#a0c0b0", "#c8ded3", "#e9f5ef"]
+      },
+      "forest-soft": {
+        "role": "primary",
+        "displayName": "Forest Soft",
+        "canonical": "#e4f1ec",
+        "description": "Tinted wash for Money / WTP tags, strong conviction badges, inline citation chips, active filter strip, expanded pillar toggle, input focus ring, and text selection.",
+        "tonalRamp": ["#171c1a", "#2d3532", "#48524f", "#66726d", "#8a9591", "#b1bab6", "#d3d9d7", "#eff3f1"]
+      },
+      "forest-line": {
+        "role": "primary",
+        "displayName": "Forest Line",
+        "canonical": "#b2d5c7",
+        "description": "Hairline borders for forest tags, completed job banners, and default link underline decoration.",
+        "tonalRamp": ["#0f1e19", "#213830", "#3a574c", "#57776a", "#7c9a8e", "#a5beb4", "#cbdcd5", "#ebf4f0"]
+      },
+      "rust": {
+        "role": "secondary",
+        "displayName": "Editorial Rust",
+        "canonical": "#9e3223",
+        "description": "Active Pain vector (pain_friction), Devil's Advocate risk bullets, high urgency pips (4-5/5), error banners, failed jobs, collector errors, and destructive Watchlist removal hover (7.16:1 on Tear-Sheet White).",
+        "tonalRamp": ["#370502", "#610e05", "#8c2719", "#b44636", "#d8705e", "#f59d8c", "#ffc9be", "#ffedea"]
+      },
+      "rust-soft": {
+        "role": "secondary",
+        "displayName": "Rust Soft",
+        "canonical": "#fbece9",
+        "description": "Soft wash background for Active Pain tags, error banners, failed job banners, and destructive hover states.",
+        "tonalRamp": ["#1f1918", "#39302f", "#584d4a", "#786b69", "#9b8f8c", "#bfb5b2", "#ddd5d4", "#f5f1f0"]
+      },
+      "rust-line": {
+        "role": "secondary",
+        "displayName": "Rust Line",
+        "canonical": "#e4b8b0",
+        "description": "Hairline border for Active Pain tags, error banners, and failed job banners.",
+        "tonalRamp": ["#271513", "#462b26", "#68463f", "#8b635d", "#ae8881", "#cfafa9", "#e8d2cd", "#fceeec"]
+      },
+      "ochre": {
+        "role": "secondary",
+        "displayName": "Amber Ochre",
+        "canonical": "#8c5008",
+        "description": "Why Now / Timing Trigger vector (timing_trigger), moderate Conviction scores (55-74), mid urgency pips (3/5), queued raw-signal counters, offline $0 mode dot, Needs Key / Skipped badges, and Micro PAYG tier (6.43:1 on Tear-Sheet White).",
+        "tonalRamp": ["#2b1400", "#4d2900", "#754100", "#9b5e1e", "#be844e", "#deac81", "#f3d0b3", "#ffeee1"]
+      },
+      "ochre-soft": {
+        "role": "secondary",
+        "displayName": "Ochre Soft",
+        "canonical": "#fbf2e3",
+        "description": "Soft wash background for Why Now vector tags, moderate conviction badges, and Needs Key / Micro PAYG badges.",
+        "tonalRamp": ["#1e1a14", "#383229", "#564f43", "#756e60", "#999185", "#bdb6ac", "#dbd7d0", "#f4f1ed"]
+      },
+      "ochre-line": {
+        "role": "secondary",
+        "displayName": "Ochre Line",
+        "canonical": "#e4ca9a",
+        "description": "Hairline border for Why Now vector tags and ochre status badges.",
+        "tonalRamp": ["#231904", "#41300d", "#624c22", "#836b3e", "#a68f65", "#c8b592", "#e3d6be", "#f8f1e4"]
+      },
+      "cobalt": {
+        "role": "secondary",
+        "displayName": "Drafting Cobalt",
+        "canonical": "#1c5387",
+        "description": "Tech Unlock / Capability Enabler vector (capability_enabler), early Conviction scores (<55), business-type tags, running job banners and active phase chips, Ready collector status, and $0 Free Key tier (7.97:1 on Tear-Sheet White).",
+        "tonalRamp": ["#031b34", "#09345b", "#1f5283", "#3c72a8", "#6496ca", "#92bce8", "#bfdbf9", "#e8f3ff"]
+      },
+      "cobalt-soft": {
+        "role": "secondary",
+        "displayName": "Cobalt Soft",
+        "canonical": "#eaf2fa",
+        "description": "Soft wash background for Tech Unlock vector tags, business-type badges, $0 Free Key badges, and running job status banners.",
+        "tonalRamp": ["#181b1e", "#2f3338", "#4a5157", "#697076", "#8c939a", "#b2b8be", "#d4d8dc", "#f0f2f4"]
+      },
+      "cobalt-line": {
+        "role": "secondary",
+        "displayName": "Cobalt Line",
+        "canonical": "#b7cfe7",
+        "description": "Hairline border for Tech Unlock tags and running job banners.",
+        "tonalRamp": ["#121c25", "#253444", "#3e5265", "#5b7187", "#8095aa", "#a8bacb", "#cdd9e5", "#ecf3fa"]
+      },
+      "plum": {
+        "role": "secondary",
+        "displayName": "Archival Plum",
+        "canonical": "#643a7a",
+        "description": "Competition / Market Saturation vector (market_saturation) and overlapping-launch badges (8.65:1 on Tear-Sheet White).",
+        "tonalRamp": ["#24102e", "#422353", "#643c79", "#855a9d", "#a87fbf", "#caa8de", "#e4cdf2", "#f8edff"]
+      },
+      "plum-soft": {
+        "role": "secondary",
+        "displayName": "Plum Soft",
+        "canonical": "#f3ecf7",
+        "description": "Soft wash background for Competition vector tags and overlapping-launch badges.",
+        "tonalRamp": ["#1c191e", "#353138", "#534d56", "#726c76", "#959099", "#bab5bd", "#d9d6db", "#f3f1f4"]
+      },
+      "plum-line": {
+        "role": "secondary",
+        "displayName": "Plum Line",
+        "canonical": "#d4bde0",
+        "description": "Hairline border for Competition vector tags and saturation badges.",
+        "tonalRamp": ["#201624", "#3b2c42", "#5a4764", "#7a6585", "#9e8aa8", "#c1b0ca", "#ded3e4", "#f6eff9"]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "style": "normal",
+        "purpose": "Focused dossier or cluster title in the tear-sheet header (.sheet-title) with balanced wrapping."
+      },
+      "title": {
+        "displayName": "Title",
+        "style": "normal",
+        "purpose": "Topbar brand wordmark (.brand-title) and full-width view toolbar headers (.view-toolbar-title)."
+      },
+      "lead": {
+        "displayName": "Lead Verdict",
+        "style": "normal",
+        "purpose": "Single-sentence dossier verdict and cluster theme summary (.sheet-verdict), capped at 72ch."
+      },
+      "subhead": {
+        "displayName": "Subhead",
+        "style": "normal",
+        "purpose": "Two-column ledger field headings (.ledger-cell h3) and sticky index rail title (.rail-title)."
+      },
+      "body": {
+        "displayName": "Ledger Body",
+        "style": "normal",
+        "purpose": "Analytical tear-sheet paragraphs (.ledger-body), capped at 68ch with 1.58 line height."
+      },
+      "label": {
+        "displayName": "Label & Tag",
+        "style": "normal",
+        "purpose": "Semantic vector tags, status pills, filter chips, and muted ledger table headers."
+      },
+      "mono-metric": {
+        "displayName": "Mono Metric",
+        "style": "normal",
+        "purpose": "Tabular JetBrains Mono figures for pipeline counts, conviction scores, and triangulation scores."
+      },
+      "mono-code": {
+        "displayName": "Mono Code",
+        "style": "normal",
+        "purpose": "Copyable AI Prompt Pack code viewer, inline citation domains, receipt hosts, job steps, and elapsed timers."
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-float",
+        "value": "0 14px 36px rgba(18, 34, 27, 0.18), 0 3px 8px rgba(18, 34, 27, 0.08)",
+        "purpose": "Deep forest-tinted ambient and contact lift applied exclusively to borderless fixed top-level portals (#helpPopover, #runMenu, #guideDrawer, #toast)."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Exponential deceleration for floating ? popover fade/rise (0.16s) and slide-over Field Guide drawer entry (0.24s)."
+      },
+      {
+        "name": "duration-micro",
+        "value": "0.14s ease",
+        "purpose": "Crisp hover color, border, and surface tint transitions on links, tabs, buttons, rail rows, and inputs (0.12s-0.15s)."
+      },
+      {
+        "name": "duration-popover",
+        "value": "0.16s cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Opacity, 4px vertical lift, and visibility reveal on the fixed #helpPopover portal (disabled under prefers-reduced-motion)."
+      },
+      {
+        "name": "duration-drawer",
+        "value": "0.24s cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Horizontal slide-in of #guideDrawer paired with a 0.2s ease backdrop scrim fade (disabled under prefers-reduced-motion)."
+      },
+      {
+        "name": "spin",
+        "value": "0.9s linear infinite",
+        "purpose": "Continuous rotation for the active background pipeline job icon (disabled under prefers-reduced-motion)."
+      },
+      {
+        "name": "shimmer",
+        "value": "1.4s ease infinite",
+        "purpose": "Loading skeleton sweep across --rail and --sheet-subtle placeholder blocks (disabled under prefers-reduced-motion)."
+      }
+    ],
+    "breakpoints": [
+      { "name": "tablet-wide", "value": "1280px" },
+      { "name": "tablet", "value": "1060px" },
+      { "name": "mobile", "value": "680px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Daylight Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary forest-green action button used for Copy AI Prompt Pack, Search, Open Dossier, and Add Target.",
+      "html": "<div class=\"ds-btn-row\"><button class=\"ds-btn ds-btn-primary\" type=\"button\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg>Copy AI Prompt Pack</button><button class=\"ds-btn\" type=\"button\">View Prompt</button><button class=\"ds-btn ds-btn-danger\" type=\"button\">Remove</button></div>",
+      "css": ".ds-btn-row { display: inline-flex; flex-wrap: wrap; gap: 8px; font-family: \"Source Sans 3\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: var(--radius-sm, 6px); border: 1px solid var(--rule-strong, #c2b9a8); background: var(--sheet, #ffffff); color: var(--ink, #171a18); font-size: 13.5px; font-weight: 600; cursor: pointer; transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease; } .ds-btn:hover { border-color: var(--forest, #165b42); background: var(--sheet-subtle, #faf8f4); } .ds-btn:active { background: var(--rail, #efece3); } .ds-btn:focus-visible { outline: 2px solid var(--forest, #165b42); outline-offset: 2px; } .ds-btn-primary { background: var(--forest, #165b42); border-color: var(--forest, #165b42); color: var(--sheet, #ffffff); } .ds-btn-primary:hover { background: var(--forest-hover, #114733); border-color: var(--forest-hover, #114733); } .ds-btn-primary:active { background: var(--forest-deep, #0e3828); } .ds-btn-danger { background: transparent; color: var(--ink-2, #3d4540); } .ds-btn-danger:hover { border-color: var(--rust, #9e3223); background: var(--rust-soft, #fbece9); color: var(--rust, #9e3223); }"
+    },
+    {
+      "name": "Shell Primary CTA & Ghost Controls",
+      "kind": "button",
+      "refersTo": "button-shell-primary",
+      "description": "High-contrast parchment Run Pipeline CTA paired with ghost Field Guide and Stages buttons on the dark forest top bar.",
+      "html": "<div class=\"ds-shell-bar\"><button class=\"ds-btn-shell\" type=\"button\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"></circle><path d=\"M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3\"></path><line x1=\"12\" y1=\"17\" x2=\"12.01\" y2=\"17\"></line></svg>Field Guide</button><span class=\"ds-shell-sep\" aria-hidden=\"true\"></span><button class=\"ds-btn-shell ds-btn-shell-primary\" type=\"button\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><polygon points=\"6 4 20 12 6 20 6 4\"></polygon></svg>Run Pipeline</button></div>",
+      "css": ".ds-shell-bar { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--radius-md, 10px); background: var(--shell-bg, #143328); font-family: \"Source Sans 3\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-shell-sep { width: 1px; height: 22px; background: var(--shell-rule, #254f3f); margin: 0 2px; } .ds-btn-shell { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px; border-radius: var(--radius-sm, 6px); border: 1px solid var(--shell-rule, #254f3f); background: transparent; color: var(--shell-ink, #f7f5f0); font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease; } .ds-btn-shell:hover { background: var(--shell-hover, #1d4638); border-color: rgba(239, 232, 216, 0.35); } .ds-btn-shell:active { background: var(--shell-active, #235443); } .ds-btn-shell:focus-visible { outline: 2px solid var(--shell-cta-bg, #efe8d8); outline-offset: 2px; } .ds-btn-shell-primary { background: var(--shell-cta-bg, #efe8d8); border-color: var(--shell-cta-bg, #efe8d8); color: var(--shell-cta-ink, #122d23); } .ds-btn-shell-primary:hover { background: var(--shell-cta-hover, #ffffff); border-color: var(--shell-cta-hover, #ffffff); } .ds-btn-shell-primary:active { opacity: 0.9; }"
+    },
+    {
+      "name": "Top Shell Navigation Tabs",
+      "kind": "nav",
+      "refersTo": "nav-tab",
+      "description": "Full-height 56px section tabs in deep forest-ink with tabular monospace count badges and parchment active rule.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"Dashboard sections\"><button class=\"ds-nav-tab ds-nav-active\" type=\"button\" aria-current=\"page\"><span>Opportunities</span><span class=\"ds-nav-count\">10</span></button><button class=\"ds-nav-tab\" type=\"button\"><span>Clusters</span><span class=\"ds-nav-count\">25</span></button><button class=\"ds-nav-tab\" type=\"button\"><span>Signals</span><span class=\"ds-nav-count\">1,127</span></button></nav>",
+      "css": ".ds-nav { display: inline-flex; align-items: stretch; gap: 2px; padding: 0 12px; background: var(--shell-bg, #143328); border-bottom: 1px solid var(--shell-rule, #254f3f); border-radius: var(--radius-sm, 6px); font-family: \"Source Sans 3\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-nav-tab { position: relative; display: inline-flex; align-items: center; gap: 7px; padding: 0 12px; min-height: 56px; background: transparent; border: 0; color: var(--shell-muted, #b2cbbd); font-size: 14px; font-weight: 500; cursor: pointer; transition: color 0.15s ease, background 0.15s ease; } .ds-nav-tab:hover { color: var(--shell-ink, #f7f5f0); background: rgba(255, 255, 255, 0.05); } .ds-nav-tab:active { background: rgba(255, 255, 255, 0.1); } .ds-nav-tab:focus-visible { outline: 2px solid var(--shell-cta-bg, #efe8d8); outline-offset: -2px; } .ds-nav-active { color: var(--shell-ink, #f7f5f0); font-weight: 600; background: rgba(255, 255, 255, 0.08); } .ds-nav-active::after { content: \"\"; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px; background: var(--shell-cta-bg, #efe8d8); } .ds-nav-count { font-family: \"JetBrains Mono\", ui-monospace, monospace; font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); color: var(--shell-muted, #b2cbbd); font-variant-numeric: tabular-nums; } .ds-nav-active .ds-nav-count { background: rgba(239, 232, 216, 0.2); color: var(--shell-ink, #f7f5f0); }"
+    },
+    {
+      "name": "Search Input & Filter Pills",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Parchment rail search field paired with compact 26px forest-active filter pills.",
+      "html": "<div class=\"ds-filter-box\"><input class=\"ds-input\" type=\"search\" aria-label=\"Filter opportunities\" placeholder=\"Filter by topic, customer, model...\" /><div class=\"ds-pills\"><button class=\"ds-pill ds-pill-active\" type=\"button\">All</button><button class=\"ds-pill\" type=\"button\">Strong 75+</button><button class=\"ds-pill\" type=\"button\">Low Overlap</button></div></div>",
+      "css": ".ds-filter-box { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; width: 320px; background: var(--rail, #efece3); border: 1px solid var(--rule, #dcd6c8); border-radius: var(--radius-md, 10px); font-family: \"Source Sans 3\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-input { width: 100%; height: 34px; padding: 0 10px; border-radius: var(--radius-sm, 6px); border: 1px solid var(--rule-strong, #c2b9a8); background: var(--sheet, #ffffff); color: var(--ink, #171a18); font-size: 13.5px; transition: border-color 0.14s ease; } .ds-input::placeholder { color: var(--ink-muted, #565f58); } .ds-input:hover { border-color: var(--ink-muted, #565f58); } .ds-input:focus { border-color: var(--forest, #165b42); outline: none; box-shadow: 0 0 0 2px var(--forest-soft, #e4f1ec); } .ds-pills { display: flex; gap: 5px; flex-wrap: wrap; } .ds-pill { height: 26px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--rule-strong, #c2b9a8); background: var(--sheet, #ffffff); color: var(--ink-2, #3d4540); font-size: 12px; font-weight: 600; cursor: pointer; transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease; } .ds-pill:hover { border-color: var(--forest, #165b42); } .ds-pill:active { background: var(--rail-hover, #e7e3d8); } .ds-pill:focus-visible { outline: 2px solid var(--forest, #165b42); outline-offset: 2px; } .ds-pill-active { background: var(--forest, #165b42); border-color: var(--forest, #165b42); color: var(--sheet, #ffffff); }"
+    },
+    {
+      "name": "Semantic Vector Tags",
+      "kind": "chip",
+      "refersTo": "tag-neutral",
+      "description": "Locked five-vector pill taxonomy (Active Pain, Money / WTP, Why Now, Tech Unlock, Competition), dashed absent state, and interactive pillar filter chip.",
+      "html": "<div class=\"ds-tag-strip\"><span class=\"ds-tag ds-tag-rust\"><span class=\"ds-dot ds-dot-rust\"></span>Active Pain <span class=\"ds-mono\">4</span></span><span class=\"ds-tag ds-tag-forest\"><span class=\"ds-dot ds-dot-forest\"></span>Money / WTP <span class=\"ds-mono\">3</span></span><span class=\"ds-tag ds-tag-ochre\"><span class=\"ds-dot ds-dot-ochre\"></span>Why Now <span class=\"ds-mono\">2</span></span><span class=\"ds-tag ds-tag-cobalt\"><span class=\"ds-dot ds-dot-cobalt\"></span>Tech Unlock <span class=\"ds-mono\">1</span></span><span class=\"ds-tag ds-tag-plum\"><span class=\"ds-dot ds-dot-plum\"></span>Competition <span class=\"ds-mono\">1</span></span><span class=\"ds-tag ds-tag-dim\"><span class=\"ds-dot ds-dot-muted\"></span>Absent <span class=\"ds-mono\">0</span></span><button class=\"ds-tag ds-tag-btn\" type=\"button\">1. Direct Pain</button></div>",
+      "css": ".ds-tag-strip { display: flex; flex-wrap: wrap; gap: 6px; padding: 11px 14px; border-radius: var(--radius-md, 10px); background: var(--sheet-subtle, #faf8f4); border: 1px solid var(--rule, #dcd6c8); font-family: \"Source Sans 3\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-tag { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; line-height: 1.25; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--rule, #dcd6c8); background: var(--sheet-subtle, #faf8f4); color: var(--ink-2, #3d4540); } .ds-tag-rust { color: var(--rust, #9e3223); background: var(--rust-soft, #fbece9); border-color: var(--rust-line, #e4b8b0); } .ds-tag-forest { color: var(--forest-deep, #0e3828); background: var(--forest-soft, #e4f1ec); border-color: var(--forest-line, #b2d5c7); } .ds-tag-ochre { color: var(--ochre, #8c5008); background: var(--ochre-soft, #fbf2e3); border-color: var(--ochre-line, #e4ca9a); } .ds-tag-cobalt { color: var(--cobalt, #1c5387); background: var(--cobalt-soft, #eaf2fa); border-color: var(--cobalt-line, #b7cfe7); } .ds-tag-plum { color: var(--plum, #643a7a); background: var(--plum-soft, #f3ecf7); border-color: var(--plum-line, #d4bde0); } .ds-tag-dim { background: transparent; border-style: dashed; border-color: var(--rule-strong, #c2b9a8); color: var(--ink-muted, #565f58); } .ds-tag-btn { cursor: pointer; background: var(--sheet, #ffffff); transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease; } .ds-tag-btn:hover { border-color: var(--forest, #165b42); color: var(--forest-deep, #0e3828); } .ds-tag-btn:active { background: var(--forest-soft, #e4f1ec); } .ds-tag-btn:focus-visible { outline: 2px solid var(--forest, #165b42); outline-offset: 2px; } .ds-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; } .ds-dot-rust { background: var(--rust, #9e3223); } .ds-dot-forest { background: var(--forest, #165b42); } .ds-dot-ochre { background: var(--ochre, #8c5008); } .ds-dot-cobalt { background: var(--cobalt, #1c5387); } .ds-dot-plum { background: var(--plum, #643a7a); } .ds-dot-muted { background: var(--rule-strong, #c2b9a8); } .ds-mono { font-family: \"JetBrains Mono\", ui-monospace, monospace; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Universal ? Help Trigger & Popover",
+      "kind": "custom",
+      "refersTo": "help-popover",
+      "description": "Signature 18px circular ? trigger paired with the borderless floating explanation popover and dynamic evidence-ceiling note.",
+      "html": "<div class=\"ds-help-demo\"><div class=\"ds-help-trigger-row\"><span class=\"ds-help-label\">Conviction 84/100</span><button class=\"ds-help-btn\" type=\"button\" aria-expanded=\"true\" aria-label=\"Explain Conviction Score\">?</button></div><div class=\"ds-popover\" role=\"dialog\" aria-label=\"Conviction explanation\"><div class=\"ds-pop-head\"><div><div class=\"ds-pop-title\">Conviction 84/100 (Strong)</div><div class=\"ds-pop-tag\">Evidence-Capped Confidence</div></div><button class=\"ds-pop-close\" type=\"button\" aria-label=\"Close explanation\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><line x1=\"18\" y1=\"6\" x2=\"6\" y2=\"18\"></line><line x1=\"6\" y1=\"6\" x2=\"18\" y2=\"18\"></line></svg></button></div><p class=\"ds-pop-body\">Measures how strongly real-world evidence backs this opportunity—NOT how flashy the idea sounds.</p><div class=\"ds-pop-note\">No lower evidence caps apply (max ceiling 92 with multi-pillar Pain + Money / WTP convergence).</div><div class=\"ds-pop-foot\"><button class=\"ds-pop-link\" type=\"button\">Open full Field Guide</button></div></div></div>",
+      "css": ".ds-help-demo { display: flex; flex-direction: column; gap: 10px; font-family: \"Source Sans 3\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-help-trigger-row { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ink, #171a18); } .ds-help-btn { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid var(--forest, #165b42); background: var(--forest, #165b42); color: var(--sheet, #ffffff); font-size: 11px; font-weight: 700; line-height: 1; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; } .ds-help-btn:hover { background: var(--forest-hover, #114733); border-color: var(--forest-hover, #114733); } .ds-help-btn:active { background: var(--forest-deep, #0e3828); } .ds-help-btn:focus-visible { outline: 2px solid var(--forest, #165b42); outline-offset: 2px; } .ds-popover { width: 340px; padding: 14px 16px; border-radius: var(--radius-md, 10px); background: var(--sheet, #ffffff); color: var(--ink, #171a18); box-shadow: var(--shadow-float, 0 14px 36px rgba(18, 34, 27, 0.18), 0 3px 8px rgba(18, 34, 27, 0.08)); } .ds-pop-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 6px; } .ds-pop-title { font-size: 14.5px; font-weight: 700; line-height: 1.3; } .ds-pop-tag { font-size: 12px; font-weight: 600; color: var(--forest, #165b42); margin-top: 2px; } .ds-pop-close { width: 24px; height: 24px; border: 0; border-radius: 5px; background: transparent; color: var(--ink-muted, #565f58); display: grid; place-items: center; cursor: pointer; } .ds-pop-close:hover { background: var(--rail, #efece3); color: var(--ink, #171a18); } .ds-pop-close:focus-visible { outline: 2px solid var(--forest, #165b42); outline-offset: 2px; } .ds-pop-body { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--ink-2, #3d4540); } .ds-pop-note { margin-top: 10px; padding: 8px 10px; border-radius: var(--radius-sm, 6px); background: var(--sheet-subtle, #faf8f4); border: 1px solid var(--rule, #dcd6c8); font-size: 12.5px; color: var(--ink-2, #3d4540); } .ds-pop-foot { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--rule, #dcd6c8); display: flex; justify-content: flex-end; } .ds-pop-link { border: 0; background: transparent; color: var(--forest, #165b42); font-size: 12.5px; font-weight: 600; cursor: pointer; padding: 2px 4px; } .ds-pop-link:hover { text-decoration: underline; } .ds-pop-link:focus-visible { outline: 2px solid var(--forest, #165b42); outline-offset: 2px; }"
+    },
+    {
+      "name": "Opportunity Index Rail Row",
+      "kind": "card",
+      "refersTo": "rail-row-selected",
+      "description": "Ranked ticker rows inside the parchment index rail showing rank, conviction meter bar, business type, and vector dots.",
+      "html": "<div class=\"ds-rail\"><button class=\"ds-row ds-row-selected\" type=\"button\" aria-pressed=\"true\"><div class=\"ds-row-top\"><div class=\"ds-row-title\"><span class=\"ds-rank\">#1</span>Automated Permit Compliance Copilot</div><div class=\"ds-score-box\"><span class=\"ds-score-num ds-tone-forest\">84</span><span class=\"ds-meter\"><span class=\"ds-meter-fill ds-fill-forest\" style=\"width:84%\"></span></span></div></div><div class=\"ds-row-meta\"><span>B2B Vertical SaaS</span><span class=\"ds-dots\"><span class=\"ds-dot-s ds-fill-rust\"></span><span class=\"ds-dot-s ds-fill-forest\"></span><span class=\"ds-dot-s ds-fill-ochre\"></span><span class=\"ds-cnt\">9</span></span></div></button><button class=\"ds-row\" type=\"button\" aria-pressed=\"false\"><div class=\"ds-row-top\"><div class=\"ds-row-title\"><span class=\"ds-rank\">#2</span>Legacy Billing Migration Audit Service</div><div class=\"ds-score-box\"><span class=\"ds-score-num ds-tone-ochre\">68</span><span class=\"ds-meter\"><span class=\"ds-meter-fill ds-fill-ochre\" style=\"width:68%\"></span></span></div></div><div class=\"ds-row-meta\"><span>Productized Service</span><span class=\"ds-dots\"><span class=\"ds-dot-s ds-fill-rust\"></span><span class=\"ds-dot-s ds-fill-ochre\"></span><span class=\"ds-cnt\">5</span></span></div></button></div>",
+      "css": ".ds-rail { width: 340px; padding: 6px; display: flex; flex-direction: column; gap: 4px; background: var(--rail, #efece3); border: 1px solid var(--rule, #dcd6c8); border-radius: var(--radius-lg, 12px); font-family: \"Source Sans 3\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-row { width: 100%; padding: 11px 12px; border-radius: var(--radius-md, 10px); border: 1px solid transparent; background: transparent; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 6px; transition: background 0.14s ease, border-color 0.14s ease; } .ds-row:hover { background: var(--rail-hover, #e7e3d8); border-color: var(--rule, #dcd6c8); } .ds-row:active { background: var(--sheet-subtle, #faf8f4); } .ds-row:focus-visible { outline: 2px solid var(--forest, #165b42); outline-offset: 2px; } .ds-row-selected { background: var(--sheet, #ffffff); border-color: var(--forest, #165b42); } .ds-row-selected:hover { background: var(--sheet, #ffffff); border-color: var(--forest, #165b42); } .ds-row-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; } .ds-row-title { font-size: 14px; font-weight: 600; color: var(--ink, #171a18); line-height: 1.3; } .ds-rank { font-family: \"JetBrains Mono\", ui-monospace, monospace; font-size: 11.5px; color: var(--ink-muted, #565f58); margin-right: 4px; } .ds-score-box { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 48px; } .ds-score-num { font-family: \"JetBrains Mono\", ui-monospace, monospace; font-size: 13px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; } .ds-tone-forest { color: var(--forest, #165b42); } .ds-tone-ochre { color: var(--ochre, #8c5008); } .ds-meter { width: 46px; height: 4px; border-radius: 999px; background: var(--rule-strong, #c2b9a8); overflow: hidden; display: block; } .ds-meter-fill { display: block; height: 100%; border-radius: 999px; } .ds-fill-forest { background: var(--forest, #165b42); } .ds-fill-ochre { background: var(--ochre, #8c5008); } .ds-fill-rust { background: var(--rust, #9e3223); } .ds-row-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--ink-muted, #565f58); } .ds-dots { display: inline-flex; align-items: center; gap: 4px; } .ds-dot-s { width: 7px; height: 7px; border-radius: 50%; display: inline-block; } .ds-cnt { font-family: \"JetBrains Mono\", ui-monospace, monospace; margin-left: 4px; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Tear-Sheet Ledger Section",
+      "kind": "card",
+      "refersTo": "tear-sheet",
+      "description": "Crisp white tear-sheet dividing analytical dossier fields with 1px warm ledger hairlines and inline domain citations.",
+      "html": "<article class=\"ds-sheet\"><div class=\"ds-ledger\"><section class=\"ds-cell ds-cell-left\"><h3 class=\"ds-cell-h\">Problem Thesis</h3><p class=\"ds-cell-p\">Commercial contractors lose 6-10 hours weekly reconciling municipal permit holds across disconnected city portals <a class=\"ds-cite\" href=\"#source\">reddit.com</a>.</p></section><section class=\"ds-cell ds-cell-right\"><h3 class=\"ds-cell-h\">Why Now / Catalyst</h3><p class=\"ds-cell-p\">2026 county digitization mandates tightened inspection SLA penalties while incumbent fees rose 28% <a class=\"ds-cite\" href=\"#source\">sec.gov</a>.</p></section></div></article>",
+      "css": ".ds-sheet { background: var(--sheet, #ffffff); border: 1px solid var(--rule, #dcd6c8); border-radius: var(--radius-lg, 12px); padding: 18px 22px; max-width: 640px; font-family: \"Source Sans 3\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-ledger { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--rule, #dcd6c8); border-bottom: 1px solid var(--rule, #dcd6c8); } .ds-cell { padding: 16px 0; } .ds-cell-left { padding-right: 20px; border-right: 1px solid var(--rule, #dcd6c8); } .ds-cell-right { padding-left: 20px; } .ds-cell-h { margin: 0 0 8px; font-size: 14px; font-weight: 700; color: var(--ink, #171a18); letter-spacing: -0.01em; } .ds-cell-p { margin: 0; font-size: 14px; line-height: 1.58; color: var(--ink-2, #3d4540); } .ds-cite { display: inline-flex; align-items: center; font-family: \"JetBrains Mono\", ui-monospace, monospace; font-size: 11.5px; padding: 0 5px; margin: 0 2px; border-radius: 4px; background: var(--forest-soft, #e4f1ec); color: var(--forest-deep, #0e3828); text-decoration: none; transition: background 0.14s ease, color 0.14s ease; } .ds-cite:hover { background: var(--forest, #165b42); color: var(--sheet, #ffffff); } .ds-cite:active { background: var(--forest-hover, #114733); } .ds-cite:focus-visible { outline: 2px solid var(--forest, #165b42); outline-offset: 2px; }"
+    },
+    {
+      "name": "Pipeline Funnel & Engine Strip",
+      "kind": "custom",
+      "refersTo": "button-secondary",
+      "description": "Compact parchment 4-stage pipeline flow with clickable stage metrics, engine status chip, and 12-pillar tray toggle.",
+      "html": "<div class=\"ds-pipe\"><div class=\"ds-flow\"><button class=\"ds-node\" type=\"button\"><span class=\"ds-fl\">Raw Signals</span><span class=\"ds-fv\">1,127</span></button><svg class=\"ds-arr\" width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><polyline points=\"9 18 15 12 9 6\"></polyline></svg><button class=\"ds-node\" type=\"button\"><span class=\"ds-fl\">Clusters</span><span class=\"ds-fv\">25</span></button><svg class=\"ds-arr\" width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><polyline points=\"9 18 15 12 9 6\"></polyline></svg><button class=\"ds-node\" type=\"button\"><span class=\"ds-fl\">Opportunities</span><span class=\"ds-fv\">10</span></button></div><div class=\"ds-meta\"><span class=\"ds-chip\"><span class=\"ds-edot\"></span>AI Synth</span><button class=\"ds-subtle\" type=\"button\">12 / 12 Pillars</button></div></div>",
+      "css": ".ds-pipe { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 8px 14px; background: var(--rail, #efece3); border: 1px solid var(--rule, #dcd6c8); border-radius: var(--radius-md, 10px); font-family: \"Source Sans 3\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-flow, .ds-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .ds-node { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 8px; border-radius: var(--radius-sm, 6px); border: 1px solid transparent; background: transparent; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease; } .ds-node:hover { background: var(--rail-hover, #e7e3d8); border-color: var(--rule, #dcd6c8); } .ds-node:active { background: var(--sheet, #ffffff); } .ds-node:focus-visible { outline: 2px solid var(--forest, #165b42); outline-offset: 2px; } .ds-fl { font-size: 13px; font-weight: 600; color: var(--ink-2, #3d4540); } .ds-fv { font-family: \"JetBrains Mono\", ui-monospace, monospace; font-size: 13px; font-weight: 600; color: var(--ink, #171a18); font-variant-numeric: tabular-nums; } .ds-arr { color: var(--ink-muted, #565f58); } .ds-chip, .ds-subtle { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: var(--radius-sm, 6px); border: 1px solid var(--rule, #dcd6c8); background: var(--sheet, #ffffff); font-size: 12.5px; font-weight: 600; color: var(--ink-2, #3d4540); } .ds-edot { width: 7px; height: 7px; border-radius: 50%; background: var(--forest, #165b42); } .ds-subtle { color: var(--ink, #171a18); cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease; } .ds-subtle:hover { border-color: var(--forest, #165b42); background: var(--sheet-subtle, #faf8f4); } .ds-subtle:active { background: var(--forest-soft, #e4f1ec); color: var(--forest-deep, #0e3828); } .ds-subtle:focus-visible { outline: 2px solid var(--forest, #165b42); outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Morning Tear-Sheet",
+    "overview": "Signal Radar is designed as an institutional morning underwriting desk for solo builders—calm, daylight-legible, and anchored in verifiable evidence rather than hype. Instead of mimicking near-black neon KPI dashboards, hero-metric card walls, or rainbow pill stacks, the interface stages three tactile paper planes under a slim deep forest-ink header: a warm newsprint-ivory ground (`#f5f2eb`), a parchment-stone ticker rail (`#efece3`), and a crisp white research tear-sheet (`#ffffff`) divided by `1px` warm ledger hairlines (`#dcd6c8`).\n\nEvery surface prioritizes rapid triage first and deep provenance on demand. A founder opens the desk, sees the live 4-stage pipeline funnel and ranked opportunity index immediately, inspects one structured dossier without competing cards, and clicks any inline `?` trigger—or opens the slide-over Field Guide—to read plain-English definitions and exact score ceilings without leaving their place.",
+    "keyCharacteristics": [
+      "Daylight three-plane paper hierarchy (`#f5f2eb` ground, `#efece3` rail, `#ffffff` tear-sheet) framed by a single deep forest-ink shell bar (`#143328`).",
+      "Disciplined editorial typography pairing humanist Source Sans 3 prose with tabular JetBrains Mono figures and inline domain citations.",
+      "Five locked semantic vector hues—Forest, Rust, Ochre, Cobalt, and Plum—carrying consistent meaning across badges, meters, tables, and filters.",
+      "Self-explanatory domain grammar via universal `18px` `?` popovers (with dynamic per-dossier Conviction ceiling calculations) and a slide-over Field Guide drawer.",
+      "Zero-build single-file architecture (`src/web/dashboard.ts`) with authored `2px`-stroke inline SVG icons and native browser chrome theming."
+    ],
+    "rules": [
+      {
+        "name": "The Three-Plane Paper Rule",
+        "body": "Warm newsprint ground (`#f5f2eb`) carries the parchment index rail (`#efece3`) and crisp white tear-sheet (`#ffffff`); every resting surface steps one tonal plane from its backdrop and separates with a `1px` warm ledger rule (`#dcd6c8`) rather than white-on-white drop shadows.",
+        "section": "colors"
+      },
+      {
+        "name": "The Semantic Vector Lock Rule",
+        "body": "Each of the five Signal Vectors owns exactly one ink, soft-wash, and hairline-border triad across every view—Active Pain in Rust (`#9e3223`), Money / WTP in Forest (`#165b42`), Why Now in Ochre (`#8c5008`), Tech Unlock in Cobalt (`#1c5387`), and Competition in Plum (`#643a7a`)—and is never reassigned as decorative color.",
+        "section": "colors"
+      },
+      {
+        "name": "The Daylight Contrast Floor Rule",
+        "body": "Every shipped text-on-surface pairing clears WCAG AA (`≥4.5:1`), ranging from `5.44:1` (Ochre on Parchment Rail) to `17.54:1` (Ink Primary on Tear-Sheet White); on dark forest surfaces (`#143328`), secondary labels tint to Shell Sage (`#b2cbbd`, `7.93:1`) instead of flat gray.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Ledger Rule",
+        "body": "Reserve JetBrains Mono strictly for measurements, scores, counts, ranks, hostnames, durations, and Prompt Pack code with `font-variant-numeric: tabular-nums`—never as decorative technical styling on headings or prose.",
+        "section": "typography"
+      },
+      {
+        "name": "The Readable Measure Rule",
+        "body": "Constrain dossier verdicts and verbatim quotes to `72ch` and analytical ledger paragraphs, sub-notes, and risk lists to `68ch` (`line-height: 1.55–1.58`) so copy stays scannable across `1480px` desktop viewports.",
+        "section": "typography"
+      },
+      {
+        "name": "The Ledger-Over-Cards Rule",
+        "body": "Inside a white tear-sheet, divide analytical subsections with `1px` warm hairlines (`.ledger-grid`) rather than nested bordered cards; only distinct band-level elements—the tinted vector-coverage strip and the dark Prompt Pack code viewer—receive their own surface fill.",
+        "section": "layout"
+      },
+      {
+        "name": "The Single Elevation Declaration Rule",
+        "body": "Resting planes declare separation with `1px` borders and no shadow; floating portals declare separation with `--shadow-float` and no outer border—never combine a `1px` frame beneath a wide ambient shadow.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Fixed-Portal Escape Rule",
+        "body": "Mount popovers (`#helpPopover`), dropdown menus (`#runMenu`), slide-over drawers (`#guideDrawer`), and toasts (`#toast`) as fixed-position body-level portals (`z-index: 80–95`) so floating surfaces never clip inside sticky or `overflow: hidden` scroll containers.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do preserve the three daylight paper planes (`#f5f2eb` ground, `#efece3` rail, `#ffffff` tear-sheet) framed by the single `#143328` forest-ink shell header.",
+      "Do lock each Signal Vector to its assigned ink/tint/border triad (`#9e3223` Active Pain, `#165b42` Money / WTP, `#8c5008` Why Now, `#1c5387` Tech Unlock, `#643a7a` Competition) across every tab and table.",
+      "Do pair every domain metric, score, stage, and vector with plain-English labeling and a `data-help` `?` trigger backed by `HELP_DOCS` and the Field Guide drawer.",
+      "Do separate resting containers with `1px` warm hairlines (`#dcd6c8` / `#c2b9a8`) and reserve `--shadow-float` strictly for borderless fixed portals (`z-index: 80–95`).",
+      "Do format every score, count, timestamp, duration, and hostname with JetBrains Mono (`400`, `500`, or `600`) and `font-variant-numeric: tabular-nums`.",
+      "Do constrain analytical dossier copy to `68ch–72ch` and keep all icons as `2px`-stroke inline SVGs within the zero-build single-file `src/web/dashboard.ts` surface."
+    ],
+    "donts": [
+      "Don't revert to a near-black neon analytics dashboard, hero-metric KPI card wall, or rainbow pill grid; keep dark surfaces limited to the `#143328` top shell, `#143328` toast, and `#17201c` Prompt Pack code viewer.",
+      "Don't nest bordered cards for prose sections inside `.tear-sheet`; divide analytical fields with `1px solid #dcd6c8` hairline rules (`.ledger-grid`) and keep filled bands strictly for `.vector-coverage` and `.prompt-panel`.",
+      "Don't pair a `1px` outer border with `--shadow-float` on floating overlays, or add drop shadows to resting rails, panels, or tables.",
+      "Don't add eyebrow or kicker labels above headings, one-sided accent stripes on rounded boxes, or emoji/Unicode glyphs in place of `2px`-stroke inline SVG action icons.",
+      "Don't tint secondary text on `#143328` dark forest surfaces with neutral gray; use `#b2cbbd` Shell Sage so contrast stays above `7:1`.",
+      "Don't set `font-weight: 700` on JetBrains Mono numerals when only `400`, `500`, and `600` are loaded, and don't use monospace as decorative styling on prose headings.",
+      "Don't introduce a frontend bundler, external icon package, or CSS framework that breaks single-file Hono / Cloudflare Workers delivery in `src/web/dashboard.ts`."
+    ]
+  }
+}
