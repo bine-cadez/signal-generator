@@ -1,15 +1,25 @@
-import type {
-  CollectorRunRecord,
-  CollectorRunResult,
-  OpportunityDossier,
-  PillarId,
-  RawItemInput,
-  RawItemRecord,
-  SignalAtomInput,
-  SignalAtomRecord,
-  SignalVector,
-  TriangulatedCluster,
-  WatchTarget,
+import {
+  DEFAULT_IDEA_LENS,
+  type AlternativeWedge,
+  type BuyerType,
+  type CollectorRunRecord,
+  type CollectorRunResult,
+  type CollectorYieldStat,
+  type IdeaLens,
+  type MarketState,
+  type OpportunityDossier,
+  type OpportunityScorecard,
+  type OpportunityStatus,
+  type PainFrequency,
+  type PillarId,
+  type RawItemInput,
+  type RawItemRecord,
+  type SignalAtomInput,
+  type SignalAtomRecord,
+  type SignalVector,
+  type TriangulatedCluster,
+  type ValidationStep,
+  type WatchTarget,
 } from "../types.js";
 import type { SqlDriver, SqlParam, SqlStatement } from "./driver.js";
 
@@ -28,6 +38,11 @@ export interface StoredJobRecord {
   error: string | null;
   report: unknown;
   workflowId?: string | null;
+}
+
+export interface ListOpportunitiesOptions {
+  limit?: number;
+  status?: OpportunityStatus | "visible" | "all";
 }
 
 export class SignalRepository {
@@ -81,7 +96,7 @@ export class SignalRepository {
     if (limit !== undefined) {
       const res = await this.db.run(
         `UPDATE raw_items
-         SET processed = 0
+         SET processed = 0, discarded = 0, discard_reason = NULL
          WHERE id IN (
            SELECT r.id
            FROM raw_items r
@@ -96,7 +111,7 @@ export class SignalRepository {
     }
     const res = await this.db.run(
       `UPDATE raw_items
-       SET processed = 0
+       SET processed = 0, discarded = 0, discard_reason = NULL
        WHERE processed = 1
          AND id IN (SELECT raw_item_id FROM signal_atoms WHERE extraction_mode = 'heuristic')`,
     );
@@ -113,14 +128,32 @@ export class SignalRepository {
     );
   }
 
+  async markRawItemsDiscarded(items: Array<{ id: number; reason: string }>): Promise<void> {
+    if (items.length === 0) return;
+    const statements: SqlStatement[] = [];
+    for (const item of items) {
+      statements.push({
+        sql: "UPDATE raw_items SET processed = 1, discarded = 1, discard_reason = ? WHERE id = ?",
+        params: [item.reason.slice(0, 180), item.id],
+      });
+      // Remove any previously extracted heuristic atom if an item is now classified as noise
+      statements.push({
+        sql: "DELETE FROM signal_atoms WHERE raw_item_id = ?",
+        params: [item.id],
+      });
+    }
+    await this.db.batch(statements);
+  }
+
   async upsertSignalAtoms(atoms: SignalAtomInput[]): Promise<number> {
     if (atoms.length === 0) return 0;
     const sql = `
       INSERT OR REPLACE INTO signal_atoms (
         raw_item_id, source, pillar, signal_vector, summary, quote_evidence,
         persona_icp, industry, business_model_fit, incumbent_or_tool,
-        keywords_json, urgency_score, confidence, source_url, published_at, extraction_mode
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        keywords_json, urgency_score, confidence, source_url, published_at, extraction_mode,
+        job_to_be_done, broken_constraint, current_workaround, buyer_type, pain_frequency, jurisdiction
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
     const statements: SqlStatement[] = atoms.map((a) => ({
       sql,
@@ -141,6 +174,12 @@ export class SignalRepository {
         a.sourceUrl,
         a.publishedAt,
         a.extractionMode,
+        (a.jobToBeDone || "").slice(0, 220),
+        (a.brokenConstraint || "").slice(0, 220),
+        (a.currentWorkaround || "").slice(0, 220),
+        a.buyerType || "b2b_smb",
+        a.painFrequency || "weekly",
+        (a.jurisdiction || "global").slice(0, 40),
       ],
     }));
     await this.db.batch(statements);
@@ -170,9 +209,11 @@ export class SignalRepository {
       params.push(filters.industry);
     }
     if (filters?.q) {
-      clauses.push("(summary LIKE ? OR quote_evidence LIKE ? OR keywords_json LIKE ? OR incumbent_or_tool LIKE ?)");
+      clauses.push(
+        "(summary LIKE ? OR quote_evidence LIKE ? OR keywords_json LIKE ? OR incumbent_or_tool LIKE ? OR job_to_be_done LIKE ? OR broken_constraint LIKE ?)",
+      );
       const like = `%${filters.q}%`;
-      params.push(like, like, like, like);
+      params.push(like, like, like, like, like, like);
     }
 
     const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
@@ -205,6 +246,53 @@ export class SignalRepository {
     return results;
   }
 
+  // ---------------------------------------------------------------------------
+  // Semantic embeddings cache (one vector per atom_id, reused across runs)
+  // ---------------------------------------------------------------------------
+
+  async getAtomEmbeddings(atomIds: number[], model: string): Promise<Map<number, number[]>> {
+    const map = new Map<number, number[]>();
+    if (atomIds.length === 0 || !model) return map;
+    for (let i = 0; i < atomIds.length; i += 80) {
+      const slice = atomIds.slice(i, i + 80);
+      const placeholders = slice.map(() => "?").join(",");
+      const rows = await this.db.all<{ atom_id: number; vector_json: string }>(
+        `SELECT atom_id, vector_json FROM atom_embeddings WHERE model = ? AND atom_id IN (${placeholders})`,
+        [model, ...slice],
+      );
+      for (const r of rows) {
+        try {
+          const parsed = JSON.parse(r.vector_json) as number[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            map.set(Number(r.atom_id), parsed);
+          }
+        } catch {
+          // Ignore malformed cached embedding
+        }
+      }
+    }
+    return map;
+  }
+
+  async upsertAtomEmbeddings(entries: Array<{ atomId: number; model: string; vector: number[] }>): Promise<void> {
+    if (entries.length === 0) return;
+    const sql = `
+      INSERT OR REPLACE INTO atom_embeddings (atom_id, model, vector_json)
+      VALUES (?, ?, ?)
+    `;
+    // Round to 5 decimal places to keep D1 storage compact (~3KB per 384d-768d vector)
+    await this.db.batch(
+      entries.map((e) => ({
+        sql,
+        params: [e.atomId, e.model, JSON.stringify(e.vector.map((v) => Math.round(v * 100000) / 100000))],
+      })),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Triangulated clusters
+  // ---------------------------------------------------------------------------
+
   async replaceClusters(
     clusters: Array<Omit<TriangulatedCluster, "id" | "createdAt" | "updatedAt" | "atoms">>,
   ): Promise<TriangulatedCluster[]> {
@@ -212,8 +300,9 @@ export class SignalRepository {
     const insertSql = `
       INSERT INTO clusters (
         slug, title, theme_summary, industries_json, pillars_json, vectors_json,
-        pillar_count, vector_count, atom_count, triangulation_score, top_keywords_json, atom_ids_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        pillar_count, vector_count, atom_count, triangulation_score, top_keywords_json, atom_ids_json,
+        coherence_score, coherence_note, cluster_hash
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
     for (const c of clusters) {
       statements.push({
@@ -231,6 +320,9 @@ export class SignalRepository {
           c.triangulationScore,
           JSON.stringify(c.topKeywords),
           JSON.stringify(c.atomIds),
+          c.coherenceScore ?? 4.0,
+          c.coherenceNote ?? null,
+          c.clusterHash ?? null,
         ],
       });
     }
@@ -256,60 +348,342 @@ export class SignalRepository {
     return clusters;
   }
 
+  // ---------------------------------------------------------------------------
+  // Longitudinal Opportunity Dossiers (upsert + triage memory)
+  // ---------------------------------------------------------------------------
+
+  async getOpportunityByKey(opportunityKey: string): Promise<OpportunityDossier | null> {
+    const row = await this.db.get<Record<string, unknown>>(
+      "SELECT * FROM opportunities WHERE opportunity_key = ?",
+      [opportunityKey],
+    );
+    return row ? mapOpportunity(row) : null;
+  }
+
+  async listOpportunitiesByKeys(keys: string[]): Promise<Map<string, OpportunityDossier>> {
+    const out = new Map<string, OpportunityDossier>();
+    if (keys.length === 0) return out;
+    for (let i = 0; i < keys.length; i += 80) {
+      const slice = keys.slice(i, i + 80);
+      const placeholders = slice.map(() => "?").join(",");
+      const rows = await this.db.all<Record<string, unknown>>(
+        `SELECT * FROM opportunities WHERE opportunity_key IN (${placeholders})`,
+        slice,
+      );
+      for (const r of rows) {
+        const opp = mapOpportunity(r);
+        if (opp.opportunityKey) out.set(opp.opportunityKey, opp);
+      }
+    }
+    return out;
+  }
+
   async saveOpportunities(
     dossiers: Array<Omit<OpportunityDossier, "id" | "createdAt">>,
-    replaceExisting = true,
+    replaceExisting = false,
   ): Promise<OpportunityDossier[]> {
     const statements: SqlStatement[] = [];
     if (replaceExisting) {
-      statements.push({ sql: "DELETE FROM opportunities" });
+      // Preserve user-shortlisted and user-dismissed records even if replaceExisting is passed
+      statements.push({ sql: "DELETE FROM opportunities WHERE status NOT IN ('shortlisted', 'dismissed')" });
     }
-    const insertSql = `
-      INSERT INTO opportunities (
-        cluster_id, title, business_type, one_liner, problem_thesis,
-        why_now_trigger, willingness_to_pay_proof, target_customer,
-        proposed_wedge_mvp, monetization_model, distribution_channel,
-        saturation_check, devils_advocate_risks_json, evidence_links_json,
-        conviction_score, synthesis_mode, prompt_pack
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `;
-    for (const d of dossiers) {
-      statements.push({
-        sql: insertSql,
-        params: [
-          d.clusterId,
-          d.title,
-          d.businessType,
-          d.oneLiner,
-          d.problemThesis,
-          d.whyNowTrigger,
-          d.willingnessToPayProof,
-          d.targetCustomer,
-          d.proposedWedgeMvp,
-          d.monetizationModel,
-          d.distributionChannel,
-          d.saturationCheck,
-          JSON.stringify(d.devilsAdvocateRisks),
-          JSON.stringify(d.evidenceLinks),
-          Math.max(0, Math.min(100, Math.round(d.convictionScore))),
-          d.synthesisMode,
-          d.promptPack,
-        ],
-      });
+
+    const keys = dossiers.map((d, idx) => d.opportunityKey || `opp-${d.clusterId ?? idx}-${Date.now()}`);
+    const existingByKey = await this.listOpportunitiesByKeys(keys);
+    const nowIso = new Date().toISOString();
+
+    for (let i = 0; i < dossiers.length; i++) {
+      const d = dossiers[i];
+      const key = keys[i];
+      const prev = existingByKey.get(key);
+      const nextScore = Math.max(0, Math.min(100, Math.round(d.convictionScore)));
+
+      if (prev) {
+        // Respect user triage choices (shortlisted / dismissed) across future runs
+        const preservedStatus: OpportunityStatus =
+          prev.status === "shortlisted" || prev.status === "dismissed" ? prev.status : d.status || "active";
+        const runsSeen = (prev.runsSeen ?? 1) + 1;
+        const previousScore = prev.convictionScore;
+
+        statements.push({
+          sql: `
+            UPDATE opportunities SET
+              cluster_id = ?,
+              title = ?,
+              business_type = ?,
+              one_liner = ?,
+              problem_thesis = ?,
+              why_now_trigger = ?,
+              willingness_to_pay_proof = ?,
+              target_customer = ?,
+              proposed_wedge_mvp = ?,
+              monetization_model = ?,
+              distribution_channel = ?,
+              saturation_check = ?,
+              market_state = ?,
+              named_competitors_json = ?,
+              devils_advocate_risks_json = ?,
+              evidence_links_json = ?,
+              conviction_score = ?,
+              scorecard_json = ?,
+              tarpit_check = ?,
+              alternative_wedges_json = ?,
+              validation_plan_json = ?,
+              status = ?,
+              quarantine_reason = ?,
+              synthesis_mode = ?,
+              prompt_pack = ?,
+              cluster_hash = ?,
+              runs_seen = ?,
+              previous_score = ?,
+              last_seen_at = ?
+            WHERE opportunity_key = ?
+          `,
+          params: [
+            d.clusterId,
+            d.title,
+            d.businessType,
+            d.oneLiner,
+            d.problemThesis,
+            d.whyNowTrigger,
+            d.willingnessToPayProof,
+            d.targetCustomer,
+            d.proposedWedgeMvp,
+            d.monetizationModel,
+            d.distributionChannel,
+            d.saturationCheck,
+            d.marketState || "open_wedge",
+            JSON.stringify(d.namedCompetitors ?? []),
+            JSON.stringify(d.devilsAdvocateRisks),
+            JSON.stringify(d.evidenceLinks),
+            nextScore,
+            d.scorecard ? JSON.stringify(d.scorecard) : null,
+            d.tarpitCheck ?? null,
+            JSON.stringify(d.alternativeWedges ?? []),
+            JSON.stringify(d.validationPlan ?? []),
+            preservedStatus,
+            d.quarantineReason ?? null,
+            d.synthesisMode,
+            d.promptPack,
+            d.clusterHash ?? null,
+            runsSeen,
+            previousScore,
+            nowIso,
+            key,
+          ],
+        });
+      } else {
+        statements.push({
+          sql: `
+            INSERT INTO opportunities (
+              cluster_id, opportunity_key, title, business_type, one_liner, problem_thesis,
+              why_now_trigger, willingness_to_pay_proof, target_customer,
+              proposed_wedge_mvp, monetization_model, distribution_channel,
+              saturation_check, market_state, named_competitors_json,
+              devils_advocate_risks_json, evidence_links_json,
+              conviction_score, scorecard_json, tarpit_check,
+              alternative_wedges_json, validation_plan_json,
+              status, dismiss_reason, quarantine_reason,
+              synthesis_mode, prompt_pack, cluster_hash,
+              runs_seen, previous_score, first_seen_at, last_seen_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `,
+          params: [
+            d.clusterId,
+            key,
+            d.title,
+            d.businessType,
+            d.oneLiner,
+            d.problemThesis,
+            d.whyNowTrigger,
+            d.willingnessToPayProof,
+            d.targetCustomer,
+            d.proposedWedgeMvp,
+            d.monetizationModel,
+            d.distributionChannel,
+            d.saturationCheck,
+            d.marketState || "open_wedge",
+            JSON.stringify(d.namedCompetitors ?? []),
+            JSON.stringify(d.devilsAdvocateRisks),
+            JSON.stringify(d.evidenceLinks),
+            nextScore,
+            d.scorecard ? JSON.stringify(d.scorecard) : null,
+            d.tarpitCheck ?? null,
+            JSON.stringify(d.alternativeWedges ?? []),
+            JSON.stringify(d.validationPlan ?? []),
+            d.status || "active",
+            d.dismissReason ?? null,
+            d.quarantineReason ?? null,
+            d.synthesisMode,
+            d.promptPack,
+            d.clusterHash ?? null,
+            d.runsSeen ?? 1,
+            d.previousScore ?? null,
+            d.firstSeenAt || nowIso,
+            d.lastSeenAt || nowIso,
+          ],
+        });
+      }
     }
+
     if (statements.length > 0) {
       await this.db.batch(statements);
     }
-    return this.listOpportunities(50);
+    return this.listOpportunities({ limit: 50, status: "visible" });
   }
 
-  async listOpportunities(limit = 30): Promise<OpportunityDossier[]> {
+  /**
+   * Touch an existing cached opportunity (same cluster_hash) without burning an LLM synthesis call.
+   */
+  async touchOpportunity(
+    opportunityKey: string,
+    clusterId: number,
+    evidenceLinks?: OpportunityDossier["evidenceLinks"],
+  ): Promise<OpportunityDossier | null> {
+    const nowIso = new Date().toISOString();
+    if (evidenceLinks && evidenceLinks.length > 0) {
+      await this.db.run(
+        `UPDATE opportunities
+         SET cluster_id = ?, evidence_links_json = ?, runs_seen = runs_seen + 1, last_seen_at = ?
+         WHERE opportunity_key = ?`,
+        [clusterId, JSON.stringify(evidenceLinks), nowIso, opportunityKey],
+      );
+    } else {
+      await this.db.run(
+        `UPDATE opportunities
+         SET cluster_id = ?, runs_seen = runs_seen + 1, last_seen_at = ?
+         WHERE opportunity_key = ?`,
+        [clusterId, nowIso, opportunityKey],
+      );
+    }
+    return this.getOpportunityByKey(opportunityKey);
+  }
+
+  async listOpportunities(limitOrOpts: number | ListOpportunitiesOptions = 30): Promise<OpportunityDossier[]> {
+    const opts: ListOpportunitiesOptions = typeof limitOrOpts === "number" ? { limit: limitOrOpts } : limitOrOpts;
+    const limit = opts.limit ?? 30;
+    const status = opts.status ?? "visible";
+
+    let where = "";
+    const params: SqlParam[] = [];
+    if (status === "visible") {
+      where = "WHERE status IN ('active', 'shortlisted')";
+    } else if (status !== "all") {
+      where = "WHERE status = ?";
+      params.push(status);
+    }
+    params.push(limit);
+
     const rows = await this.db.all<Record<string, unknown>>(
-      "SELECT * FROM opportunities ORDER BY conviction_score DESC, created_at DESC LIMIT ?",
-      [limit],
+      `SELECT * FROM opportunities
+       ${where}
+       ORDER BY
+         CASE WHEN status = 'shortlisted' THEN 0 WHEN status = 'active' THEN 1 ELSE 2 END ASC,
+         conviction_score DESC,
+         last_seen_at DESC
+       LIMIT ?`,
+      params,
     );
     return rows.map(mapOpportunity);
   }
+
+  async updateOpportunityStatus(
+    id: number,
+    status: OpportunityStatus,
+    dismissReason?: string | null,
+  ): Promise<OpportunityDossier | null> {
+    await this.db.run(
+      `UPDATE opportunities
+       SET status = ?, dismiss_reason = ?, last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id = ?`,
+      [status, status === "dismissed" ? (dismissReason ?? null) : null, id],
+    );
+    const row = await this.db.get<Record<string, unknown>>("SELECT * FROM opportunities WHERE id = ?", [id]);
+    return row ? mapOpportunity(row) : null;
+  }
+
+  async listDismissedFeedback(limit = 20): Promise<Array<{ title: string; businessType: string; dismissReason: string | null }>> {
+    const rows = await this.db.all<{ title: string; business_type: string; dismiss_reason: string | null }>(
+      `SELECT title, business_type, dismiss_reason
+       FROM opportunities
+       WHERE status = 'dismissed'
+       ORDER BY last_seen_at DESC
+       LIMIT ?`,
+      [limit],
+    );
+    return rows.map((r) => ({
+      title: String(r.title),
+      businessType: String(r.business_type),
+      dismissReason: r.dismiss_reason ? String(r.dismiss_reason) : null,
+    }));
+  }
+
+  // ---------------------------------------------------------------------------
+  // App settings (Idea Lens + Collector Enable/Disable Overrides)
+  // ---------------------------------------------------------------------------
+
+  async getSetting<T>(key: string): Promise<T | null> {
+    const row = await this.db.get<{ value_json: string }>("SELECT value_json FROM app_settings WHERE key = ?", [key]);
+    if (!row) return null;
+    try {
+      return JSON.parse(row.value_json) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  async setSetting(key: string, value: unknown): Promise<void> {
+    await this.db.run(
+      `INSERT OR REPLACE INTO app_settings (key, value_json, updated_at)
+       VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+      [key, JSON.stringify(value)],
+    );
+  }
+
+  async getIdeaLens(): Promise<IdeaLens> {
+    const stored = await this.getSetting<Partial<IdeaLens>>("idea_lens");
+    if (!stored) return { ...DEFAULT_IDEA_LENS };
+    return {
+      builderMode:
+        stored.builderMode === "solo" || stored.builderMode === "small_team" || stored.builderMode === "any"
+          ? stored.builderMode
+          : DEFAULT_IDEA_LENS.builderMode,
+      preferredModels: Array.isArray(stored.preferredModels) && stored.preferredModels.length
+        ? stored.preferredModels.map(String)
+        : [...DEFAULT_IDEA_LENS.preferredModels],
+      targetPriceBand: typeof stored.targetPriceBand === "string" && stored.targetPriceBand.trim()
+        ? stored.targetPriceBand.trim()
+        : DEFAULT_IDEA_LENS.targetPriceBand,
+      maxMvpWeeks: Number.isFinite(stored.maxMvpWeeks)
+        ? Math.max(1, Math.min(26, Math.round(Number(stored.maxMvpWeeks))))
+        : DEFAULT_IDEA_LENS.maxMvpWeeks,
+      excludedDomains: Array.isArray(stored.excludedDomains)
+        ? stored.excludedDomains.map(String).filter(Boolean)
+        : [...DEFAULT_IDEA_LENS.excludedDomains],
+      customFocus: typeof stored.customFocus === "string" ? stored.customFocus.trim().slice(0, 400) : "",
+    };
+  }
+
+  async saveIdeaLens(lens: IdeaLens): Promise<IdeaLens> {
+    await this.setSetting("idea_lens", lens);
+    return this.getIdeaLens();
+  }
+
+  async getCollectorOverrides(): Promise<Record<string, boolean>> {
+    const stored = await this.getSetting<Record<string, boolean>>("collector_overrides");
+    return stored && typeof stored === "object" ? stored : {};
+  }
+
+  async setCollectorEnabled(collectorId: string, enabled: boolean): Promise<Record<string, boolean>> {
+    const current = await this.getCollectorOverrides();
+    current[collectorId] = enabled;
+    await this.setSetting("collector_overrides", current);
+    return current;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Collector runs & Signal Yield tracking
+  // ---------------------------------------------------------------------------
 
   async logCollectorRun(run: CollectorRunResult): Promise<void> {
     await this.db.run(
@@ -347,6 +721,33 @@ export class SignalRepository {
       durationMs: Number(r.duration_ms),
       message: r.message ? String(r.message) : undefined,
       startedAt: String(r.started_at),
+    }));
+  }
+
+  async getCollectorYieldStats(): Promise<CollectorYieldStat[]> {
+    const rows = await this.db.all<{
+      source: string;
+      total_raw: number;
+      processed_raw: number;
+      discarded_raw: number;
+      kept_atoms: number;
+    }>(`
+      SELECT
+        r.source AS source,
+        COUNT(r.id) AS total_raw,
+        SUM(CASE WHEN r.processed = 1 THEN 1 ELSE 0 END) AS processed_raw,
+        SUM(CASE WHEN r.discarded = 1 THEN 1 ELSE 0 END) AS discarded_raw,
+        COUNT(a.id) AS kept_atoms
+      FROM raw_items r
+      LEFT JOIN signal_atoms a ON a.raw_item_id = r.id
+      GROUP BY r.source
+    `);
+    return rows.map((r) => ({
+      source: String(r.source),
+      totalRaw: Number(r.total_raw ?? 0),
+      processedRaw: Number(r.processed_raw ?? 0),
+      keptAtoms: Number(r.kept_atoms ?? 0),
+      discardedRaw: Number(r.discarded_raw ?? 0),
     }));
   }
 
@@ -483,9 +884,10 @@ export class SignalRepository {
     const [
       totalRawRow,
       unprocessedRawRow,
+      discardedRawRow,
       totalAtomsRow,
       totalClustersRow,
-      totalOpportunitiesRow,
+      oppStatusRows,
       byPillar,
       byVector,
       byIndustry,
@@ -493,9 +895,12 @@ export class SignalRepository {
     ] = await Promise.all([
       this.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM raw_items"),
       this.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM raw_items WHERE processed = 0"),
+      this.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM raw_items WHERE discarded = 1"),
       this.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM signal_atoms"),
       this.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM clusters"),
-      this.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM opportunities"),
+      this.db.all<{ status: string; count: number }>(
+        "SELECT status, COUNT(*) AS count FROM opportunities GROUP BY status",
+      ),
       this.db.all<{ pillar: PillarId; count: number }>(
         "SELECT pillar, COUNT(*) AS count FROM raw_items GROUP BY pillar ORDER BY pillar ASC",
       ),
@@ -510,13 +915,23 @@ export class SignalRepository {
       ),
     ]);
 
+    const statusCounts = new Map(oppStatusRows.map((r) => [r.status, Number(r.count ?? 0)]));
+    const activeOpps = (statusCounts.get("active") ?? 0) + (statusCounts.get("shortlisted") ?? 0);
+    const shortlistedOpps = statusCounts.get("shortlisted") ?? 0;
+    const quarantinedOpps = statusCounts.get("quarantined") ?? 0;
+    const dismissedOpps = statusCounts.get("dismissed") ?? 0;
+
     return {
       totals: {
         rawItems: Number(totalRawRow?.c ?? 0),
         unprocessedRaw: Number(unprocessedRawRow?.c ?? 0),
+        discardedRaw: Number(discardedRawRow?.c ?? 0),
         signalAtoms: Number(totalAtomsRow?.c ?? 0),
         clusters: Number(totalClustersRow?.c ?? 0),
-        opportunities: Number(totalOpportunitiesRow?.c ?? 0),
+        opportunities: activeOpps,
+        shortlistedOpportunities: shortlistedOpps,
+        quarantinedOpportunities: quarantinedOpps,
+        dismissedOpportunities: dismissedOpps,
         activePillars: byPillar.length,
       },
       byPillar,
@@ -544,6 +959,8 @@ function mapRawItem(r: Record<string, unknown>): RawItemRecord {
     metadata: JSON.parse(String(r.metadata_json || "{}")) as Record<string, unknown>,
     collectedAt: String(r.collected_at),
     processed: Number(r.processed) === 1,
+    discarded: Number(r.discarded ?? 0) === 1,
+    discardReason: r.discard_reason ? String(r.discard_reason) : null,
   };
 }
 
@@ -566,6 +983,12 @@ function mapAtom(r: Record<string, unknown>): SignalAtomRecord {
     sourceUrl: String(r.source_url),
     publishedAt: String(r.published_at),
     extractionMode: String(r.extraction_mode) as "llm" | "heuristic",
+    jobToBeDone: r.job_to_be_done ? String(r.job_to_be_done) : "",
+    brokenConstraint: r.broken_constraint ? String(r.broken_constraint) : "",
+    currentWorkaround: r.current_workaround ? String(r.current_workaround) : "",
+    buyerType: (r.buyer_type ? String(r.buyer_type) : "b2b_smb") as BuyerType,
+    painFrequency: (r.pain_frequency ? String(r.pain_frequency) : "weekly") as PainFrequency,
+    jurisdiction: r.jurisdiction ? String(r.jurisdiction) : "global",
     createdAt: String(r.created_at),
   };
 }
@@ -585,15 +1008,28 @@ function mapCluster(r: Record<string, unknown>): TriangulatedCluster {
     triangulationScore: Number(r.triangulation_score),
     topKeywords: JSON.parse(String(r.top_keywords_json || "[]")) as string[],
     atomIds: JSON.parse(String(r.atom_ids_json || "[]")) as number[],
+    coherenceScore: r.coherence_score !== undefined && r.coherence_score !== null ? Number(r.coherence_score) : 4.0,
+    coherenceNote: r.coherence_note ? String(r.coherence_note) : null,
+    clusterHash: r.cluster_hash ? String(r.cluster_hash) : null,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   };
 }
 
+function safeJsonParse<T>(raw: unknown, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(String(raw)) as T;
+  } catch {
+    return fallback;
+  }
+}
+
 function mapOpportunity(r: Record<string, unknown>): OpportunityDossier {
   return {
     id: Number(r.id),
-    clusterId: Number(r.cluster_id),
+    clusterId: r.cluster_id !== null && r.cluster_id !== undefined ? Number(r.cluster_id) : null,
+    opportunityKey: r.opportunity_key ? String(r.opportunity_key) : undefined,
     title: String(r.title),
     businessType: String(r.business_type),
     oneLiner: String(r.one_liner),
@@ -605,11 +1041,25 @@ function mapOpportunity(r: Record<string, unknown>): OpportunityDossier {
     monetizationModel: String(r.monetization_model),
     distributionChannel: String(r.distribution_channel),
     saturationCheck: String(r.saturation_check),
-    devilsAdvocateRisks: JSON.parse(String(r.devils_advocate_risks_json || "[]")) as string[],
-    evidenceLinks: JSON.parse(String(r.evidence_links_json || "[]")) as OpportunityDossier["evidenceLinks"],
+    marketState: (r.market_state ? String(r.market_state) : "open_wedge") as MarketState,
+    namedCompetitors: safeJsonParse<string[]>(r.named_competitors_json, []),
+    devilsAdvocateRisks: safeJsonParse<string[]>(r.devils_advocate_risks_json, []),
+    evidenceLinks: safeJsonParse<OpportunityDossier["evidenceLinks"]>(r.evidence_links_json, []),
     convictionScore: Number(r.conviction_score),
+    scorecard: safeJsonParse<OpportunityScorecard | null>(r.scorecard_json, null),
+    tarpitCheck: r.tarpit_check ? String(r.tarpit_check) : null,
+    alternativeWedges: safeJsonParse<AlternativeWedge[]>(r.alternative_wedges_json, []),
+    validationPlan: safeJsonParse<ValidationStep[]>(r.validation_plan_json, []),
+    status: (r.status ? String(r.status) : "active") as OpportunityStatus,
+    dismissReason: r.dismiss_reason ? String(r.dismiss_reason) : null,
+    quarantineReason: r.quarantine_reason ? String(r.quarantine_reason) : null,
     synthesisMode: String(r.synthesis_mode) as "llm" | "dossier_pack",
     promptPack: String(r.prompt_pack),
+    clusterHash: r.cluster_hash ? String(r.cluster_hash) : null,
+    runsSeen: Number(r.runs_seen ?? 1),
+    previousScore: r.previous_score !== null && r.previous_score !== undefined ? Number(r.previous_score) : null,
+    firstSeenAt: r.first_seen_at ? String(r.first_seen_at) : String(r.created_at),
+    lastSeenAt: r.last_seen_at ? String(r.last_seen_at) : String(r.created_at),
     createdAt: String(r.created_at),
   };
 }

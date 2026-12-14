@@ -1243,6 +1243,199 @@ export function renderDashboardHtml(): string {
       color: var(--ink-muted);
     }
 
+    /* 6-Axis Scorecard & YC Tarpit Strip */
+    .scorecard-band {
+      margin-top: 12px;
+      padding: 13px 16px;
+      border-radius: var(--radius-md);
+      background: var(--sheet-subtle);
+      border: 1px solid var(--rule);
+    }
+    .scorecard-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .scorecard-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px 20px;
+    }
+    .axis-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .axis-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+    }
+    .axis-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-weight: 600;
+    }
+    .axis-val {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .axis-val.forest { color: var(--forest); }
+    .axis-val.ochre { color: var(--ochre); }
+    .axis-val.rust { color: var(--rust); }
+    .axis-track {
+      height: 4px;
+      border-radius: 999px;
+      background: var(--rule-strong);
+      overflow: hidden;
+    }
+    .axis-fill {
+      height: 100%;
+      border-radius: 999px;
+    }
+    .axis-fill.forest { background: var(--forest); }
+    .axis-fill.ochre { background: var(--ochre); }
+    .axis-fill.rust { background: var(--rust); }
+    .tarpit-line {
+      margin-top: 11px;
+      padding-top: 10px;
+      border-top: 1px dashed var(--rule);
+      font-size: 13px;
+      line-height: 1.48;
+      color: var(--ink-2);
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .tarpit-line strong { color: var(--ink); font-weight: 600; }
+
+    .quarantine-strip {
+      margin-top: 14px;
+      padding: 10px 14px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--rust-line);
+      background: var(--rust-soft);
+      color: var(--rust);
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    /* Collapsible On-Demand Disclosures (Validation Plan & Alternative Wedges) */
+    .disclosure-stack {
+      margin-top: 18px;
+      border-top: 1px solid var(--rule);
+    }
+    details.disclosure-item {
+      border-bottom: 1px solid var(--rule);
+    }
+    details.disclosure-item summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 12px 2px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    details.disclosure-item summary::-webkit-details-marker { display: none; }
+    details.disclosure-item summary:hover { color: var(--forest); }
+    .disclosure-caret {
+      color: var(--ink-muted);
+      transition: transform 0.16s ease;
+      display: inline-flex;
+    }
+    details.disclosure-item[open] .disclosure-caret { transform: rotate(90deg); }
+    .disclosure-body {
+      padding: 2px 0 14px;
+      display: grid;
+      gap: 10px;
+    }
+    .val-step {
+      font-size: 13.5px;
+      line-height: 1.5;
+      color: var(--ink-2);
+      padding-left: 12px;
+      border-left: 2px solid var(--forest-line);
+      max-width: 72ch;
+    }
+    .val-step strong { color: var(--ink); }
+    .val-meta {
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+    .wedge-alt-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .wedge-alt-cell {
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--sheet-subtle);
+      border: 1px solid var(--rule);
+      font-size: 13px;
+      line-height: 1.48;
+      color: var(--ink-2);
+    }
+    .wedge-alt-cell strong { color: var(--ink); display: block; margin-bottom: 4px; }
+
+    .rail-foot {
+      padding: 8px 12px;
+      border-top: 1px solid var(--rule);
+      background: var(--rail);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+    }
+    .rail-foot-btn {
+      border: 0;
+      background: transparent;
+      color: var(--ink-muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 2px 4px;
+      border-radius: 4px;
+    }
+    .rail-foot-btn:hover { color: var(--forest); background: var(--rail-hover); }
+    .rail-foot-btn.active { color: var(--forest-deep); background: var(--forest-soft); }
+
+    .lens-grid {
+      margin-top: 12px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .lens-span-full { grid-column: 1 / -1; }
+    .lens-actions {
+      margin-top: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
     /* Editorial 2-column ledger sections (NO nested cards) */
     .ledger-grid {
       margin-top: 20px;
@@ -1668,6 +1861,9 @@ export function renderDashboardHtml(): string {
       .ledger-cell:nth-child(odd) { padding-right: 0; border-right: 0; }
       .ledger-cell:nth-child(even) { padding-left: 0; }
       .watch-form-grid { grid-template-columns: 1fr; }
+      .scorecard-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .wedge-alt-grid { grid-template-columns: 1fr; }
+      .lens-grid { grid-template-columns: 1fr; }
       .mobile-back { display: inline-flex; }
     }
     @media (max-width: 680px) {
@@ -1869,6 +2065,7 @@ export function renderDashboardHtml(): string {
       signals: [],
       sources: [],
       watchTargets: [],
+      ideaLens: null,
       selectedOppIdx: 0,
       selectedClusterIdx: 0,
       oppFilter: { q: '', mode: 'all' },
@@ -2072,7 +2269,72 @@ export function renderDashboardHtml(): string {
         title: 'Custom Watchlists',
         tag: 'Tailor Your Radar',
         body: 'Add specific competitors, niche subreddits, Discourse communities, or public company hiring boards you care about. Signal Radar checks them automatically on every collection sweep.',
-        note: 'Watch targets feed Pillar 1 (Subreddits & Forums), Pillar 5 (ATS Hiring Boards), and Pillar 12 (Pricing & Changelog Diffs).'
+        note: 'Watch targets feed Pillar 1 (Subreddits & Forums), Pillar 5 (ATS Hiring Boards), and Pillar 12 (Structured Pricing Diffs).'
+      },
+      'scorecard-overview': {
+        title: '6-Axis Quality Scorecard',
+        tag: 'Adversarial Critic Breakdown',
+        body: 'Each dossier is audited across 6 independent dimensions (0–10) by a skeptical YC/MicroConf Critic so you can spot the strongest pillar and weakest risk in two seconds.',
+        note: 'Conviction Score weights Pain (22%), Money/WTP (22%), Timing (14%), Solo Fit (14%), Reach (14%), and Anti-Tarpit (14%), then enforces hard evidence ceilings.'
+      },
+      'axis-pain': {
+        title: 'Pain Intensity & Frequency (0–10)',
+        tag: 'Scorecard Axis',
+        body: 'Measures whether buyers hit this problem daily/weekly with real operational pain (8–10) versus a mild once-a-year annoyance (0–4).'
+      },
+      'axis-wtp': {
+        title: 'Money / WTP Proof (0–10)',
+        tag: 'Scorecard Axis',
+        body: 'Measures verifiable budget already moving—paid 1–3★ reviews, hiring salaries, costly manual workarounds—versus hobbyists who expect free tools.'
+      },
+      'axis-timing': {
+        title: 'Why Now / Timing (0–10)',
+        tag: 'Scorecard Axis',
+        body: 'Scores how clear the recent catalyst is: a competitor price hike, broken update, adoption spike, rule deadline, or new technical unlock.'
+      },
+      'axis-solo': {
+        title: 'Solo-Builder Fit (0–10)',
+        tag: 'Scorecard Axis',
+        body: 'Measures whether this matches your Idea Lens: buildable as a focused V1 within your target MVP weeks without heavy enterprise procurement or clinical/banking red tape.'
+      },
+      'axis-reach': {
+        title: 'Distribution Clarity (0–10)',
+        tag: 'Scorecard Axis',
+        body: 'Scores how directly you can reach the first 50 paying buyers inside the exact communities, forums, or app marketplaces where the signals appeared.'
+      },
+      'axis-tarpit': {
+        title: 'Anti-Tarpit & Moat (0–10)',
+        tag: 'Scorecard Axis',
+        body: 'Applies Y Combinator’s Tarpit test: rewards single-player utility and narrow workflow wedges, and penalizes 2-sided cold-start marketplaces or features incumbents can toggle on overnight.'
+      },
+      'market-state': {
+        title: 'Market Landscape State',
+        tag: 'Honest Competition Readout',
+        body: 'Distinguishes three market realities: Open Wedge (manual spreadsheet/glue workflows, low crowding), Incumbent Gap (paid incumbents exist with angry 1–3★ reviews—strong WTP!), and Crowded Clones (3+ recent PH/YC launches chasing the exact same angle).',
+        note: 'Per YC’s framework, Incumbent Gap is often BETTER than zero competitors because it proves buyers already pay.'
+      },
+      'tarpit-check': {
+        title: 'YC Tarpit & Graveyard Check',
+        tag: 'Adversarial Guardrail',
+        body: 'Explicitly tests whether an idea sounds obvious but hides a structural trap (chicken-and-egg cold start, non-paying hobbyists, or easy incumbent copy). Ideas failing this check are auto-quarantined.'
+      },
+      'cluster-coherence': {
+        title: 'Cluster Coherence (1–5)',
+        tag: 'Anti-Mashup Audit',
+        body: 'Measures how tightly all member signals belong to ONE concrete problem space—combining semantic embedding cohesion with an LLM Odd-One-Out audit.',
+        note: 'Prevents accidental keyword mashups (such as unrelated countries’ regulations or hobby showcases glued to random AI models).'
+      },
+      'collector-yield': {
+        title: 'Collector Signal Yield',
+        tag: 'Noise Filter Efficiency',
+        body: 'Shows how many fetched items passed the Stage 1.5 + LLM noise gate and became usable Signal Atoms (kept / processed).',
+        note: 'High yield means clean B2B pain; low yield means noisy chatter. Use Mute/Enable to tune your active sources anytime.'
+      },
+      'idea-lens': {
+        title: 'Founder Idea Lens',
+        tag: 'Personalization Filter',
+        body: 'Steers synthesis and the Adversarial Critic toward opportunities you can actually build and sell—matching your capacity, preferred business models, price range, and excluded industries.',
+        note: 'Saved in SQLite/D1 and applied automatically on every future Analyze or Pipeline run.'
       }
     };
 
@@ -2085,7 +2347,10 @@ export function renderDashboardHtml(): string {
       check: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>',
       alert: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>',
       layers: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>',
-      play: '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>'
+      play: '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>',
+      star: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>',
+      starFilled: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>',
+      dismiss: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>'
     };
 
     function esc(s) {
@@ -2157,20 +2422,27 @@ export function renderDashboardHtml(): string {
       return 'Early';
     }
 
-    function isLowSaturation(text) {
-      return /LOW direct overlap/i.test(String(text || ''));
+    function isLowSaturation(opp) {
+      if (opp && opp.marketState) return opp.marketState === 'open_wedge' || opp.marketState === 'incumbent_gap';
+      return /LOW direct overlap/i.test(String((opp && opp.saturationCheck) || opp || ''));
     }
 
-    function saturationSummaryBadge(text) {
-      const str = String(text || '');
-      if (/LOW direct overlap/i.test(str)) {
-        return { text: 'Low Overlap', tone: 'forest' };
-      }
+    function marketStateBadge(opp) {
+      const ms = opp && opp.marketState;
+      if (ms === 'open_wedge') return { text: 'Open Wedge', tone: 'forest' };
+      if (ms === 'incumbent_gap') return { text: 'Incumbent Gap', tone: 'cobalt' };
+      if (ms === 'crowded_clones') return { text: 'Crowded Clones', tone: 'plum' };
+      const str = String((opp && opp.saturationCheck) || '');
+      if (/LOW direct overlap/i.test(str)) return { text: 'Open Wedge', tone: 'forest' };
       const m = str.match(/found (\\d+) overlapping/i);
-      if (m) {
-        return { text: m[1] + ' Similar Launches', tone: 'plum' };
-      }
-      return { text: 'Check Saturation', tone: 'ochre' };
+      if (m) return { text: m[1] + ' Similar Launches', tone: 'plum' };
+      return { text: 'Check Market', tone: 'ochre' };
+    }
+
+    function axisTone(val) {
+      if (val >= 7.5) return 'forest';
+      if (val >= 5) return 'ochre';
+      return 'rust';
     }
 
     function helpBtn(key, label, extraAttrs) {
@@ -2217,8 +2489,8 @@ export function renderDashboardHtml(): string {
         const llm = state.overview?.llm;
         if (!llm) return HELP_DOCS['engine-mode'];
         const detail = llm.enabled
-          ? 'Provider: ' + llm.provider + ' · Synthesis model: ' + llm.synthModel + ' · Extraction: ' + (llm.extractEnabled ? llm.extractModel : 'Heuristic ($0)') + ' · Cap: ≤' + llm.maxCallsPerRun + ' calls/run.' + (state.overview.lastRunAt ? ' Last run: ' + fmtDate(state.overview.lastRunAt) + '.' : '')
-          : 'Currently running in $0 offline mode (heuristic extraction + deterministic evidence dossiers + copyable Prompt Packs). Set GEMINI_API_KEY, OPENROUTER_API_KEY, or Ollama to enable auto-synthesis.';
+          ? 'Provider: ' + llm.provider + ' · Extract: ' + (llm.extractEnabled ? llm.extractModel : 'Heuristic ($0)') + ' · Synth/Critic: ' + llm.synthModel + ' · Embed: ' + (llm.embedModel || 'tfidf') + ' · Cap: ≤' + llm.maxCallsPerRun + ' calls/run.' + (state.overview.lastRunAt ? ' Last run: ' + fmtDate(state.overview.lastRunAt) + '.' : '')
+          : 'Currently running in $0 offline mode (heuristic extraction + deterministic evidence dossiers + copyable Prompt Packs). Set OPENROUTER_API_KEY, GEMINI_API_KEY, or Ollama to enable auto-synthesis & Critic.';
         return {
           title: llm.enabled ? 'AI Synthesis Enabled (' + llm.provider + ')' : '$0 Offline Mode Active',
           tag: 'Engine & Spend Cap',
@@ -2566,12 +2838,13 @@ export function renderDashboardHtml(): string {
       renderErrorHost();
       if (state.loading) renderSkeleton();
       try {
-        const [overview, opps, clusters, sources, targets] = await Promise.all([
+        const [overview, opps, clusters, sources, targets, lensRes] = await Promise.all([
           api('/api/overview'),
-          api('/api/opportunities?limit=30'),
+          api('/api/opportunities?limit=60&status=all'),
           api('/api/clusters?limit=30&includeAtoms=true'),
           api('/api/sources'),
-          api('/api/watch-targets')
+          api('/api/watch-targets'),
+          api('/api/idea-lens').catch(() => ({ lens: null }))
         ]);
         state.loading = false;
         state.overview = overview;
@@ -2579,6 +2852,7 @@ export function renderDashboardHtml(): string {
         state.clusters = clusters.clusters || [];
         state.sources = sources.sources || [];
         state.watchTargets = targets.targets || [];
+        state.ideaLens = lensRes.lens || null;
         if (state.selectedOppIdx >= state.opportunities.length) state.selectedOppIdx = 0;
         if (state.selectedClusterIdx >= state.clusters.length) state.selectedClusterIdx = 0;
         renderChrome();
@@ -2705,20 +2979,53 @@ export function renderDashboardHtml(): string {
     }
 
     // ---------------- Tab 1: Opportunities (Master-Detail Tear-Sheet) ----------------
+    function oppStatus(opp) {
+      return (opp && opp.status) || 'active';
+    }
+
     function getFilteredOpportunities() {
       const q = state.oppFilter.q.trim().toLowerCase();
       const mode = state.oppFilter.mode;
       return state.opportunities
         .map((opp, idx) => ({ opp, idx }))
         .filter(({ opp }) => {
-          if (mode === 'strong' && opp.convictionScore < 75) return false;
-          if (mode === 'low_crowding' && !isLowSaturation(opp.saturationCheck)) return false;
+          const st = oppStatus(opp);
+          if (mode === 'quarantined') {
+            if (st !== 'quarantined') return false;
+          } else if (mode === 'dismissed') {
+            if (st !== 'dismissed') return false;
+          } else {
+            // Hide quarantined & dismissed from primary views so the morning desk stays high-signal
+            if (st === 'quarantined' || st === 'dismissed') return false;
+            if (mode === 'shortlisted' && st !== 'shortlisted') return false;
+            if (mode === 'strong' && opp.convictionScore < 75) return false;
+            if (mode === 'low_crowding' && !isLowSaturation(opp)) return false;
+          }
           if (q) {
             const hay = [opp.title, opp.businessType, opp.oneLiner, opp.targetCustomer, opp.problemThesis].join(' ').toLowerCase();
             if (!hay.includes(q)) return false;
           }
           return true;
         });
+    }
+
+    async function setOpportunityTriage(id, status, dismissReason) {
+      try {
+        const res = await api('/api/opportunities/' + id + '/status', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status, dismissReason: dismissReason || null })
+        });
+        const idx = state.opportunities.findIndex((o) => o.id === id);
+        if (idx >= 0 && res.opportunity) state.opportunities[idx] = res.opportunity;
+        const label = status === 'shortlisted' ? 'Shortlisted opportunity.' : status === 'dismissed' ? 'Dismissed — future runs will learn to avoid similar angles.' : 'Restored opportunity to active feed.';
+        toast(label);
+        renderTab();
+        // Refresh overview counts quietly
+        api('/api/overview').then((ov) => { state.overview = ov; renderChrome(); }).catch(() => {});
+      } catch (e) {
+        toast('Could not update status: ' + e.message);
+      }
     }
 
     function selectOpportunity(idx, shouldScrollMobile, revealRow) {
@@ -2797,36 +3104,76 @@ export function renderDashboardHtml(): string {
       if (!filtered.length) {
         return '<div style="padding:24px 12px;text-align:center;font-size:13px;color:var(--ink-muted)">No opportunities match your filter.<br/><button class="btn btn-sm" style="margin-top:10px" type="button" onclick="resetOppFilters()">Reset Filters</button></div>';
       }
-      return filtered.map(({ opp, idx }) => {
+      return filtered.map(({ opp, idx }, displayRank) => {
         const tone = scoreTone(opp.convictionScore);
         const selected = Boolean(activeEntry && activeEntry.idx === idx);
         const linkCount = (opp.evidenceLinks || []).length;
         const vecSet = [...new Set((opp.evidenceLinks || []).map((e) => e.vector))];
         const dots = vecSet.slice(0, 5).map((v) => '<span class="dot ' + (vectorInfo(v).tone || 'muted') + '" title="' + esc(vectorInfo(v).label) + '"></span>').join('');
+        const isShort = oppStatus(opp) === 'shortlisted';
+        const momentum = (opp.runsSeen || 1) > 1 ? ' · ' + opp.runsSeen + ' runs' : '';
         return '<button type="button" class="rail-row' + (selected ? ' selected' : '') + '" data-opp-idx="' + idx + '" aria-pressed="' + String(selected) + '" onclick="selectOpportunity(' + idx + ', true)">' +
           '<div class="rail-row-top">' +
-            '<div class="rail-row-title"><span class="rail-rank">#' + (idx + 1) + '</span>' + esc(opp.title) + '</div>' +
+            '<div class="rail-row-title"><span class="rail-rank">#' + (displayRank + 1) + '</span>' + (isShort ? '<span style="color:var(--ochre);margin-right:4px;vertical-align:-1px">' + ICONS.starFilled + '</span>' : '') + esc(opp.title) + '</div>' +
             '<div class="rail-score-box">' +
               '<span class="rail-score-num ' + tone + '">' + opp.convictionScore + '</span>' +
               '<span class="score-meter"><span class="score-meter-fill ' + tone + '" style="width:' + Math.min(100, Math.max(4, opp.convictionScore)) + '%"></span></span>' +
             '</div>' +
           '</div>' +
           '<div class="rail-row-meta">' +
-            '<span class="rail-type">' + esc(opp.businessType) + '</span>' +
+            '<span class="rail-type">' + esc(opp.businessType) + '<span class="mono" style="font-size:11px">' + esc(momentum) + '</span></span>' +
             '<span class="rail-dots" title="' + linkCount + ' evidence receipt' + (linkCount === 1 ? '' : 's') + '" aria-label="' + linkCount + ' evidence receipt' + (linkCount === 1 ? '' : 's') + '">' + dots + '<span class="mono" style="margin-left:4px">' + linkCount + '</span></span>' +
           '</div>' +
         '</button>';
       }).join('');
     }
 
+    function buildScorecardHtml(o) {
+      if (!o.scorecard && !o.tarpitCheck) return '';
+      const sc = o.scorecard;
+      const axes = sc
+        ? [
+            { label: 'Pain & Freq', help: 'axis-pain', val: sc.painSeverity },
+            { label: 'Money / WTP', help: 'axis-wtp', val: sc.wtpProof },
+            { label: 'Why Now', help: 'axis-timing', val: sc.timingCatalyst },
+            { label: 'Solo Fit', help: 'axis-solo', val: sc.soloFit },
+            { label: 'Buyer Reach', help: 'axis-reach', val: sc.distributionClarity },
+            { label: 'Anti-Tarpit', help: 'axis-tarpit', val: sc.antiTarpit }
+          ]
+        : [];
+      const barsHtml = axes.map((a) => {
+        const v = Math.max(0, Math.min(10, Number(a.val) || 0));
+        const t = axisTone(v);
+        return '<div class="axis-row">' +
+          '<div class="axis-top">' +
+            '<span class="axis-label">' + esc(a.label) + ' ' + helpBtn(a.help, a.label) + '</span>' +
+            '<span class="axis-val ' + t + '">' + v.toFixed(1).replace(/\\.0$/, '') + '/10</span>' +
+          '</div>' +
+          '<div class="axis-track"><div class="axis-fill ' + t + '" style="width:' + Math.round(v * 10) + '%"></div></div>' +
+        '</div>';
+      }).join('');
+
+      return '<div class="scorecard-band">' +
+        '<div class="scorecard-head">' +
+          '<span class="vector-coverage-label">6-Axis Critic Scorecard ' + helpBtn('scorecard-overview', '6-Axis Quality Scorecard') + '</span>' +
+          ((o.runsSeen || 1) > 1 ? '<span class="tag forest mono">Seen in ' + o.runsSeen + ' runs</span>' : '') +
+        '</div>' +
+        (barsHtml ? '<div class="scorecard-grid">' + barsHtml + '</div>' : '') +
+        (o.tarpitCheck
+          ? '<div class="tarpit-line"><strong>YC Tarpit Check:</strong> <span>' + formatProse(o.tarpitCheck) + '</span> ' + helpBtn('tarpit-check', 'YC Tarpit Check') + '</div>'
+          : '') +
+      '</div>';
+    }
+
     function buildOpportunityDetailHtml(activeEntry) {
       if (!activeEntry) {
-        return '<div class="empty-state"><h3>No matching opportunity selected</h3><p>Clear your filter on the left to inspect all ranked Opportunity Dossiers.</p></div>';
+        return '<div class="empty-state"><h3>No matching opportunity selected</h3><p>Clear your filter on the left to inspect ranked Opportunity Dossiers.</p></div>';
       }
       const o = activeEntry.opp;
       const idx = activeEntry.idx;
       const tone = scoreTone(o.convictionScore);
-      const sat = saturationSummaryBadge(o.saturationCheck);
+      const marketBadge = marketStateBadge(o);
+      const st = oppStatus(o);
       const links = o.evidenceLinks || [];
       const vecCounts = {};
       links.forEach((e) => { vecCounts[e.vector] = (vecCounts[e.vector] || 0) + 1; });
@@ -2858,28 +3205,75 @@ export function renderDashboardHtml(): string {
       const risksHtml = (o.devilsAdvocateRisks || []).length
         ? '<ul class="risk-list">' + o.devilsAdvocateRisks.map((r) => '<li>' + formatProse(r) + '</li>').join('') + '</ul>'
         : '';
+      const competitorsHtml = (o.namedCompetitors || []).length
+        ? '<div class="ledger-sub"><strong>Named incumbents / competitors:</strong> ' + o.namedCompetitors.map((c) => '<span class="tag" style="margin:2px 4px 2px 0">' + esc(c) + '</span>').join('') + '</div>'
+        : '';
+
+      const valSteps = o.validationPlan || [];
+      const altWedges = o.alternativeWedges || [];
+      const disclosuresHtml = (valSteps.length || altWedges.length)
+        ? '<div class="disclosure-stack">' +
+            (valSteps.length
+              ? '<details class="disclosure-item">' +
+                  '<summary><span>First 48-Hour Validation Plan (<span class="mono">' + valSteps.length + '</span> steps)</span><span class="disclosure-caret">' + ICONS.arrow + '</span></summary>' +
+                  '<div class="disclosure-body">' +
+                    valSteps.map((v, i) =>
+                      '<div class="val-step"><strong>' + (i + 1) + '. ' + formatProse(v.step) + '</strong>' +
+                      '<div class="val-meta"><strong>Where:</strong> ' + formatProse(v.channel) + (v.goal ? ' · <strong>Pass bar:</strong> ' + esc(v.goal) : '') + '</div></div>'
+                    ).join('') +
+                  '</div>' +
+                '</details>'
+              : '') +
+            (altWedges.length
+              ? '<details class="disclosure-item">' +
+                  '<summary><span>Alternative Business Wedges Considered (<span class="mono">' + altWedges.length + '</span>)</span><span class="disclosure-caret">' + ICONS.arrow + '</span></summary>' +
+                  '<div class="disclosure-body"><div class="wedge-alt-grid">' +
+                    altWedges.map((w) =>
+                      '<div class="wedge-alt-cell"><strong>' + esc(w.title) + ' <span class="tag cobalt" style="margin-left:4px">' + esc(w.businessType) + '</span></strong>' +
+                      '<div>' + formatProse(w.angle) + '</div>' +
+                      (w.mvp ? '<div style="margin-top:6px;font-size:12.5px;color:var(--ink-muted)"><strong>V1:</strong> ' + formatProse(w.mvp) + '</div>' : '') +
+                      '</div>'
+                    ).join('') +
+                  '</div></div>' +
+                '</details>'
+              : '') +
+          '</div>'
+        : '';
+
+      const triageStrip = (st === 'quarantined' || st === 'dismissed')
+        ? '<div class="quarantine-strip">' +
+            '<span><strong>' + (st === 'quarantined' ? 'Quarantined by Critic:' : 'Dismissed:') + '</strong> ' + esc(o.quarantineReason || o.dismissReason || 'Hidden from primary feed.') + '</span>' +
+            '<button class="btn btn-sm" type="button" onclick="setOpportunityTriage(' + o.id + ', \\'active\\')">Restore to Active</button>' +
+          '</div>'
+        : '';
 
       return '<article class="tear-sheet" id="activeDossier">' +
         '<button type="button" class="btn btn-sm mobile-back" onclick="scrollToRail(\\'oppRail\\')">Back to ranked list</button>' +
         '<div class="sheet-head">' +
           '<div class="sheet-head-main">' +
-            '<h2 class="sheet-title">#' + (idx + 1) + ' ' + esc(o.title) + '</h2>' +
+            '<h2 class="sheet-title">' + esc(o.title) + '</h2>' +
             '<div class="sheet-meta-strip">' +
               '<span class="meta-unit"><span class="tag ' + tone + '"><span class="mono">' + o.convictionScore + '/100</span> · ' + scoreWord(o.convictionScore) + ' Conviction</span>' + helpBtn('dossier-conviction', 'Conviction Score', 'data-opp-idx="' + idx + '"') + '</span>' +
               '<span class="tag cobalt">' + esc(o.businessType) + '</span>' +
+              '<span class="meta-unit"><span class="tag ' + marketBadge.tone + '">' + esc(marketBadge.text) + '</span>' + helpBtn('market-state', 'Market Landscape State') + '</span>' +
               '<span class="meta-unit"><span class="tag">' + (o.synthesisMode === 'llm' ? 'AI Synthesized' : '$0 Evidence Dossier') + '</span>' + helpBtn('synthesis-mode', 'Synthesis Mode') + '</span>' +
-              '<span class="meta-unit"><span class="tag ' + sat.tone + '">' + esc(sat.text) + '</span>' + helpBtn('saturation', 'Competition Check') + '</span>' +
             '</div>' +
           '</div>' +
           '<div class="sheet-actions">' +
+            '<button class="btn' + (st === 'shortlisted' ? ' btn-primary' : '') + '" type="button" onclick="setOpportunityTriage(' + o.id + ', \\'' + (st === 'shortlisted' ? 'active' : 'shortlisted') + '\\')" title="Save this opportunity to your Shortlist">' + (st === 'shortlisted' ? ICONS.starFilled + ' Shortlisted' : ICONS.star + ' Shortlist') + '</button>' +
+            (st !== 'dismissed'
+              ? '<button class="btn btn-danger-outline" type="button" onclick="setOpportunityTriage(' + o.id + ', \\'dismissed\\', \\'Not a fit\\')" title="Dismiss and teach future runs to avoid similar angles">' + ICONS.dismiss + ' Dismiss</button>'
+              : '') +
             '<span class="meta-unit">' +
-              '<button class="btn btn-primary" type="button" onclick="copyPrompt(' + idx + ')">' + ICONS.copy + ' Copy AI Prompt Pack</button>' +
+              '<button class="btn btn-primary" type="button" onclick="copyPrompt(' + idx + ')">' + ICONS.copy + ' Copy Prompt Pack</button>' +
               helpBtn('prompt-pack', 'AI Prompt Pack') +
             '</span>' +
-            '<button class="btn" type="button" onclick="togglePromptPanel()">' + ICONS.code + ' ' + (state.promptVisible ? 'Hide Prompt' : 'View Prompt') + '</button>' +
+            '<button class="btn" type="button" onclick="togglePromptPanel()">' + ICONS.code + ' ' + (state.promptVisible ? 'Hide Prompt' : 'Prompt') + '</button>' +
             (hasCluster ? '<button class="btn" type="button" onclick="jumpToClusterById(' + o.clusterId + ')">' + ICONS.layers + ' Cluster</button>' : '') +
           '</div>' +
         '</div>' +
+
+        triageStrip +
 
         '<p class="sheet-verdict">' + formatProse(o.oneLiner) + '</p>' +
 
@@ -2887,6 +3281,8 @@ export function renderDashboardHtml(): string {
           '<span class="vector-coverage-label">Evidence Vector Coverage ' + helpBtn('vectors-overview', 'Signal Vectors') + '</span>' +
           '<div class="vector-pills">' + vectorPillsHtml + '</div>' +
         '</div>' +
+
+        buildScorecardHtml(o) +
 
         '<div class="ledger-grid">' +
           '<section class="ledger-cell">' +
@@ -2907,16 +3303,19 @@ export function renderDashboardHtml(): string {
             '<div class="ledger-sub"><strong>First 50 buyers channel:</strong> ' + formatProse(o.distributionChannel) + '</div>' +
           '</section>' +
           '<section class="ledger-cell">' +
-            '<div class="ledger-cell-head"><h3>Proposed 2-Week Wedge MVP</h3>' + helpBtn('wedge-mvp', 'Proposed Wedge MVP') + '</div>' +
+            '<div class="ledger-cell-head"><h3>Proposed Wedge MVP</h3>' + helpBtn('wedge-mvp', 'Proposed Wedge MVP') + '</div>' +
             '<p class="ledger-body">' + formatProse(o.proposedWedgeMvp) + '</p>' +
             '<div class="ledger-sub"><strong>Monetization:</strong> ' + formatProse(o.monetizationModel) + '</div>' +
           '</section>' +
           '<section class="ledger-cell">' +
             '<div class="ledger-cell-head"><h3>Competition &amp; Devil’s Advocate Risks</h3>' + helpBtn('devils-advocate', 'Competition and Risks') + '</div>' +
             '<p class="ledger-body">' + formatProse(o.saturationCheck) + '</p>' +
+            competitorsHtml +
             risksHtml +
           '</section>' +
         '</div>' +
+
+        disclosuresHtml +
 
         '<section class="receipts-block">' +
           '<div class="section-head-row">' +
@@ -2948,10 +3347,14 @@ export function renderDashboardHtml(): string {
         state.selectedOppIdx = filtered[0].idx;
       }
       const activeEntry = filtered.find((x) => x.idx === state.selectedOppIdx) || filtered[0] || null;
+      const visibleTotal = state.opportunities.filter((o) => { const s = oppStatus(o); return s !== 'quarantined' && s !== 'dismissed'; }).length;
+      const quarCount = state.opportunities.filter((o) => oppStatus(o) === 'quarantined').length;
+      const dismCount = state.opportunities.filter((o) => oppStatus(o) === 'dismissed').length;
+      const denom = state.oppFilter.mode === 'quarantined' ? quarCount : state.oppFilter.mode === 'dismissed' ? dismCount : visibleTotal;
       const countEl = document.getElementById('oppRailCount');
       const listEl = document.getElementById('oppRailList');
       const detailEl = document.getElementById('oppDetailHost');
-      if (countEl) countEl.textContent = filtered.length + ' of ' + state.opportunities.length;
+      if (countEl) countEl.textContent = filtered.length + ' of ' + denom;
       if (listEl) listEl.innerHTML = buildOpportunityRailRows(filtered, activeEntry);
       if (detailEl) detailEl.innerHTML = buildOpportunityDetailHtml(activeEntry);
       const pillsHost = document.getElementById('oppFilterPills');
@@ -2964,7 +3367,7 @@ export function renderDashboardHtml(): string {
 
     function setOppMode(mode) {
       state.oppFilter.mode = mode;
-      updateOpportunitiesContent();
+      renderOpportunities(document.getElementById('content'));
     }
 
     function resetOppFilters() {
@@ -2993,34 +3396,51 @@ export function renderDashboardHtml(): string {
         root.innerHTML =
           '<div class="empty-state">' +
             '<h3>No Opportunity Dossiers yet</h3>' +
-            '<p>Run the pipeline to gather live signals across all 12 zero-cost pillars, group converging themes into clusters, and rank your top business opportunities here.</p>' +
+            '<p>Run the pipeline to gather live signals across all 12 zero-cost pillars, audit coherent clusters, and vet your top business opportunities here.</p>' +
             '<button class="btn btn-primary" type="button" onclick="triggerRun(\\'pipeline\\')">Run Full Pipeline</button>' +
           '</div>';
         return;
       }
+
+      const visibleTotal = state.opportunities.filter((o) => { const s = oppStatus(o); return s !== 'quarantined' && s !== 'dismissed'; }).length;
+      const shortCount = state.opportunities.filter((o) => oppStatus(o) === 'shortlisted').length;
+      const quarCount = state.opportunities.filter((o) => oppStatus(o) === 'quarantined').length;
+      const dismCount = state.opportunities.filter((o) => oppStatus(o) === 'dismissed').length;
 
       const filtered = getFilteredOpportunities();
       if (filtered.length && !filtered.some((x) => x.idx === state.selectedOppIdx)) {
         state.selectedOppIdx = filtered[0].idx;
       }
       const activeEntry = filtered.find((x) => x.idx === state.selectedOppIdx) || filtered[0] || null;
+      const denom = state.oppFilter.mode === 'quarantined' ? quarCount : state.oppFilter.mode === 'dismissed' ? dismCount : visibleTotal;
 
       root.innerHTML =
         '<div class="split-desk">' +
           '<aside class="index-rail" id="oppRail" aria-label="Ranked Opportunity Index">' +
             '<div class="rail-head">' +
               '<div class="rail-title-row">' +
-                '<h2 class="rail-title">Ranked Opportunities ' + helpBtn('conviction', 'Opportunity Ranking and Conviction') + '</h2>' +
-                '<span class="rail-count" id="oppRailCount">' + filtered.length + ' of ' + state.opportunities.length + '</span>' +
+                '<h2 class="rail-title">Vetted Opportunities ' + helpBtn('conviction', 'Opportunity Ranking and Conviction') + '</h2>' +
+                '<span class="rail-count" id="oppRailCount">' + filtered.length + ' of ' + denom + '</span>' +
               '</div>' +
               '<input class="rail-search" id="oppSearch" type="search" aria-label="Filter opportunities" placeholder="Filter by topic, customer, model…" value="' + esc(state.oppFilter.q) + '" oninput="onOppSearch(this.value)" onsearch="onOppSearch(this.value)" />' +
               '<div class="rail-pills" id="oppFilterPills">' +
-                '<button type="button" class="filter-pill' + (state.oppFilter.mode === 'all' ? ' active' : '') + '" data-mode="all" onclick="setOppMode(\\'all\\')">All</button>' +
+                '<button type="button" class="filter-pill' + (state.oppFilter.mode === 'all' ? ' active' : '') + '" data-mode="all" onclick="setOppMode(\\'all\\')">Active</button>' +
                 '<button type="button" class="filter-pill' + (state.oppFilter.mode === 'strong' ? ' active' : '') + '" data-mode="strong" onclick="setOppMode(\\'strong\\')">Strong 75+</button>' +
-                '<button type="button" class="filter-pill' + (state.oppFilter.mode === 'low_crowding' ? ' active' : '') + '" data-mode="low_crowding" onclick="setOppMode(\\'low_crowding\\')">Low Overlap</button>' +
+                '<button type="button" class="filter-pill' + (state.oppFilter.mode === 'shortlisted' ? ' active' : '') + '" data-mode="shortlisted" onclick="setOppMode(\\'shortlisted\\')">Shortlisted' + (shortCount ? ' (' + shortCount + ')' : '') + '</button>' +
+                '<button type="button" class="filter-pill' + (state.oppFilter.mode === 'low_crowding' ? ' active' : '') + '" data-mode="low_crowding" onclick="setOppMode(\\'low_crowding\\')">Open / Gap</button>' +
               '</div>' +
             '</div>' +
             '<div class="rail-list" id="oppRailList">' + buildOpportunityRailRows(filtered, activeEntry) + '</div>' +
+            ((quarCount > 0 || dismCount > 0)
+              ? '<div class="rail-foot">' +
+                  (quarCount > 0
+                    ? '<button type="button" class="rail-foot-btn' + (state.oppFilter.mode === 'quarantined' ? ' active' : '') + '" onclick="setOppMode(\\'' + (state.oppFilter.mode === 'quarantined' ? 'all' : 'quarantined') + '\\')">Quarantined (' + quarCount + ')</button>'
+                    : '') +
+                  (dismCount > 0
+                    ? '<button type="button" class="rail-foot-btn' + (state.oppFilter.mode === 'dismissed' ? ' active' : '') + '" onclick="setOppMode(\\'' + (state.oppFilter.mode === 'dismissed' ? 'all' : 'dismissed') + '\\')">Dismissed (' + dismCount + ')</button>'
+                    : '') +
+                '</div>'
+              : '') +
           '</aside>' +
           '<div id="oppDetailHost">' + buildOpportunityDetailHtml(activeEntry) + '</div>' +
         '</div>';
@@ -3115,6 +3535,7 @@ export function renderDashboardHtml(): string {
             '<h2 class="sheet-title">' + esc(c.title) + '</h2>' +
             '<div class="sheet-meta-strip">' +
               '<span class="meta-unit"><span class="tag forest">Triangulation <span class="mono">' + c.triangulationScore + '</span></span>' + helpBtn('cluster-score', 'Triangulation Score', 'data-cluster-idx="' + active.idx + '"') + '</span>' +
+              (c.coherenceScore ? '<span class="meta-unit"><span class="tag ' + (c.coherenceScore >= 3.8 ? 'forest' : 'ochre') + '">Coherence <span class="mono">' + Number(c.coherenceScore).toFixed(1) + '/5</span></span>' + helpBtn('cluster-coherence', 'Cluster Coherence') + '</span>' : '') +
               '<span class="tag cobalt">' + c.pillarCount + ' Pillar' + (c.pillarCount === 1 ? '' : 's') + '</span>' +
               '<span class="tag ochre">' + c.vectorCount + ' Vector' + (c.vectorCount === 1 ? '' : 's') + '</span>' +
               '<span class="tag">' + c.atomCount + ' Signals</span>' +
@@ -3310,10 +3731,12 @@ export function renderDashboardHtml(): string {
                           (a.quoteEvidence ? '<div class="signal-quote">“' + esc(a.quoteEvidence) + '”</div>' : '') +
                           (open
                             ? '<div class="signal-extra">' +
+                                (a.jobToBeDone ? '<span><strong>Job:</strong> ' + esc(a.jobToBeDone) + '</span>' : '') +
+                                (a.currentWorkaround && a.currentWorkaround !== 'None stated' ? '<span><strong>Workaround:</strong> ' + esc(a.currentWorkaround) + '</span>' : '') +
                                 '<span><strong>Persona:</strong> ' + esc(a.personaIcp || 'General') + '</span>' +
+                                '<span><strong>Buyer / Freq:</strong> ' + esc((a.buyerType || 'b2b_smb').replace(/_/g, ' ')) + ' · ' + esc(a.painFrequency || 'weekly') + '</span>' +
                                 '<span><strong>Incumbent / Tool:</strong> ' + esc(a.incumbentOrTool || 'None') + '</span>' +
                                 '<span><strong>Extraction:</strong> ' + esc(a.extractionMode === 'llm' ? 'LLM' : 'Heuristic ($0)') + '</span>' +
-                                '<span><strong>Confidence:</strong> <span class="mono">' + Math.round((a.confidence || 0) * 100) + '%</span></span>' +
                                 ((a.keywords || []).length ? '<span><strong>Keywords:</strong> ' + esc(a.keywords.join(', ')) + '</span>' : '') +
                               '</div>'
                             : '') +
@@ -3333,6 +3756,9 @@ export function renderDashboardHtml(): string {
 
     // ---------------- Tab 4: Sources & Collectors ----------------
     function collectorStatusInfo(s) {
+      if (s.enabled === false) {
+        return { bucket: 'muted', label: 'Muted', tone: '' };
+      }
       if (!s.configured) {
         return { bucket: 'needs_key', label: 'Needs Key', tone: 'ochre' };
       }
@@ -3343,13 +3769,28 @@ export function renderDashboardHtml(): string {
       return { bucket: 'ready', label: 'Ready', tone: 'cobalt' };
     }
 
+    async function toggleCollectorEnabled(id, nextEnabled) {
+      try {
+        await api('/api/sources/' + encodeURIComponent(id), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: nextEnabled })
+        });
+        toast((nextEnabled ? 'Enabled ' : 'Muted ') + id + '.');
+        await refreshAll();
+      } catch (e) {
+        toast('Error: ' + e.message);
+      }
+    }
+
     function renderSources(root) {
       const pillars = state.overview?.pillars || {};
-      const counts = { all: state.sources.length, ready: 0, needsKey: 0, errors: 0 };
+      const counts = { all: state.sources.length, ready: 0, needsKey: 0, errors: 0, muted: 0 };
       state.sources.forEach((s) => {
         const info = collectorStatusInfo(s);
         if (info.bucket === 'errors') counts.errors++;
         else if (info.bucket === 'needs_key') counts.needsKey++;
+        else if (info.bucket === 'muted') counts.muted++;
         else counts.ready++;
       });
 
@@ -3359,6 +3800,7 @@ export function renderDashboardHtml(): string {
         if (state.sourceFilter.status === 'ready' && info.bucket !== 'ready') return false;
         if (state.sourceFilter.status === 'needs_key' && info.bucket !== 'needs_key') return false;
         if (state.sourceFilter.status === 'errors' && info.bucket !== 'errors') return false;
+        if (state.sourceFilter.status === 'muted' && info.bucket !== 'muted') return false;
         return true;
       });
 
@@ -3367,11 +3809,12 @@ export function renderDashboardHtml(): string {
           '<div class="view-toolbar">' +
             '<div>' +
               '<h2 class="view-toolbar-title">Sources &amp; Collectors (12 Pillars) ' + helpBtn('pillars-overview', '12 Context Pillars') + '</h2>' +
-              '<p class="view-toolbar-desc">Every collector feeding Signal Radar. Core collectors run at $0 with zero API keys; run any individual collector on demand.</p>' +
+              '<p class="view-toolbar-desc">Every collector feeding Signal Radar. Core collectors run at $0 with zero keys; mute noisy feeds or run any source on demand.</p>' +
             '</div>' +
             '<div class="rail-pills">' +
               '<button type="button" class="filter-pill' + (state.sourceFilter.status === 'all' ? ' active' : '') + '" onclick="state.sourceFilter.status=\\'all\\';renderTab()">All (' + counts.all + ')</button>' +
               '<button type="button" class="filter-pill' + (state.sourceFilter.status === 'ready' ? ' active' : '') + '" onclick="state.sourceFilter.status=\\'ready\\';renderTab()">Active (' + counts.ready + ')</button>' +
+              '<button type="button" class="filter-pill' + (state.sourceFilter.status === 'muted' ? ' active' : '') + '" onclick="state.sourceFilter.status=\\'muted\\';renderTab()">Muted (' + counts.muted + ')</button>' +
               '<button type="button" class="filter-pill' + (state.sourceFilter.status === 'needs_key' ? ' active' : '') + '" onclick="state.sourceFilter.status=\\'needs_key\\';renderTab()">Needs Key (' + counts.needsKey + ')</button>' +
               '<button type="button" class="filter-pill' + (state.sourceFilter.status === 'errors' ? ' active' : '') + '" onclick="state.sourceFilter.status=\\'errors\\';renderTab()">Errors (' + counts.errors + ')</button>' +
             '</div>' +
@@ -3389,7 +3832,8 @@ export function renderDashboardHtml(): string {
                 '<th>Collector</th>' +
                 '<th><span class="th-inner">Pillar ' + helpBtn('pillars-overview', 'Pillar') + '</span></th>' +
                 '<th><span class="th-inner">Cost Tier ' + helpBtn('cost-tier', 'Cost Tier') + '</span></th>' +
-                '<th><span class="th-inner">Last Status ' + helpBtn('collector-status', 'Collector Status') + '</span></th>' +
+                '<th><span class="th-inner">Status ' + helpBtn('collector-status', 'Collector Status') + '</span></th>' +
+                '<th><span class="th-inner">Signal Yield ' + helpBtn('collector-yield', 'Collector Signal Yield') + '</span></th>' +
                 '<th>Fetched / New</th>' +
                 '<th style="text-align:right">Action</th>' +
               '</tr></thead>' +
@@ -3403,8 +3847,13 @@ export function renderDashboardHtml(): string {
                           ? '<span class="tag cobalt">$0 Free Key</span>'
                           : '<span class="tag ochre">Micro PAYG</span>';
                       const stInfo = collectorStatusInfo(s);
-                      const envHint = !s.configured && (s.requiredEnv || []).length ? 'Set ' + s.requiredEnv.join(', ') + ' in .env' : '';
+                      const envHint = !s.configured && (s.requiredEnv || []).length ? 'Set ' + s.requiredEnv.join(', ') + ' in .env / secrets' : '';
                       const isBusy = Boolean(trackedJobId);
+                      const y = s.yieldStat;
+                      const yieldPct = y && y.processedRaw > 0 ? Math.round((y.keptAtoms / y.processedRaw) * 100) : null;
+                      const yieldHtml = yieldPct !== null
+                        ? '<span class="mono" style="font-weight:600;color:' + (yieldPct >= 65 ? 'var(--forest)' : yieldPct >= 35 ? 'var(--ochre)' : 'var(--rust)') + '">' + yieldPct + '%</span><div style="font-size:11px;color:var(--ink-muted)">' + y.keptAtoms + '/' + y.processedRaw + ' kept</div>'
+                        : '<span style="color:var(--ink-muted)">—</span>';
                       return '<tr>' +
                         '<td>' +
                           '<strong>' + esc(s.name) + '</strong>' +
@@ -3413,19 +3862,23 @@ export function renderDashboardHtml(): string {
                         '</td>' +
                         '<td><button type="button" class="tag tag-btn" data-pillar-filter="' + esc(s.pillar) + '">' + pm.number + '. ' + esc(pm.shortLabel) + '</button></td>' +
                         '<td>' + tier + '</td>' +
-                        '<td><span class="tag ' + stInfo.tone + '">' + esc(stInfo.label) + '</span>' + (s.lastRun?.message ? '<div style="font-size:12px;color:var(--ink-muted);margin-top:4px;max-width:34ch;overflow-wrap:anywhere;word-break:break-word">' + esc(s.lastRun.message) + '</div>' : '') + '</td>' +
+                        '<td><span class="tag ' + stInfo.tone + '">' + esc(stInfo.label) + '</span>' + (s.lastRun?.message ? '<div style="font-size:12px;color:var(--ink-muted);margin-top:4px;max-width:30ch;overflow-wrap:anywhere;word-break:break-word">' + esc(s.lastRun.message) + '</div>' : '') + '</td>' +
+                        '<td class="mono" style="font-size:12.5px;white-space:nowrap">' + yieldHtml + '</td>' +
                         '<td class="mono" style="font-size:12.5px;white-space:nowrap">' + (s.lastRun ? s.lastRun.fetched + ' / +' + s.lastRun.inserted + '<div style="font-size:11px;color:var(--ink-muted)">' + s.lastRun.durationMs + ' ms</div>' : '—') + '</td>' +
-                        '<td style="text-align:right"><button class="btn btn-sm" type="button" ' + (!s.configured || isBusy ? 'disabled ' : '') + 'title="' + esc(envHint || 'Run this collector now') + '" data-run-collector="' + esc(s.id) + '">' + ICONS.play + ' Run</button></td>' +
+                        '<td style="text-align:right;white-space:nowrap">' +
+                          '<button class="btn btn-sm" style="margin-right:6px" type="button" onclick="toggleCollectorEnabled(\\'' + esc(s.id) + '\\', ' + String(s.enabled === false) + ')">' + (s.enabled === false ? 'Enable' : 'Mute') + '</button>' +
+                          '<button class="btn btn-sm" type="button" ' + (!s.configured || isBusy ? 'disabled ' : '') + 'title="' + esc(envHint || 'Run this collector now') + '" data-run-collector="' + esc(s.id) + '">' + ICONS.play + ' Run</button>' +
+                        '</td>' +
                       '</tr>';
                     }).join('')
-                  : '<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:32px">No collectors match this filter.</td></tr>') +
+                  : '<tr><td colspan="7" style="text-align:center;color:var(--ink-muted);padding:32px">No collectors match this filter.</td></tr>') +
               '</tbody>' +
             '</table>' +
           '</div>' +
         '</section>';
     }
 
-    // ---------------- Tab 5: Custom Watchlists ----------------
+    // ---------------- Tab 5: Custom Watchlists & Idea Lens ----------------
     function updateWatchHint() {
       const sel = document.getElementById('wKind');
       const inp = document.getElementById('wTarget');
@@ -3436,9 +3889,80 @@ export function renderDashboardHtml(): string {
       hint.textContent = meta.hint;
     }
 
+    async function saveIdeaLensForm() {
+      const builderMode = document.getElementById('lensBuilderMode').value;
+      const maxMvpWeeks = Math.max(1, Math.min(26, Number(document.getElementById('lensMaxWeeks').value) || 4));
+      const targetPriceBand = document.getElementById('lensPriceBand').value.trim() || '$29–$299/mo';
+      const preferredModels = document.getElementById('lensModels').value.split(',').map((s) => s.trim()).filter(Boolean);
+      const excludedDomains = document.getElementById('lensExcluded').value.split(',').map((s) => s.trim()).filter(Boolean);
+      const customFocus = document.getElementById('lensFocus').value.trim();
+      if (!preferredModels.length) return toast('Enter at least one preferred business model.');
+      try {
+        const res = await api('/api/idea-lens', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ builderMode, maxMvpWeeks, targetPriceBand, preferredModels, excludedDomains, customFocus })
+        });
+        state.ideaLens = res.lens;
+        toast('Saved Founder Idea Lens — applies on next Analyze / Pipeline run.');
+      } catch (e) {
+        toast('Could not save Idea Lens: ' + e.message);
+      }
+    }
+
     function renderWatchlists(root) {
       const defaultMeta = WATCH_KIND_META.pricing_page;
+      const lens = state.ideaLens || {
+        builderMode: 'solo',
+        maxMvpWeeks: 4,
+        targetPriceBand: '$29–$299/mo',
+        preferredModels: ['B2B Micro-SaaS', 'DevTool', 'Ecosystem Plugin', 'Data / Monitoring Tool', 'Productized Service'],
+        excludedDomains: ['Enterprise banking / sovereign FX', 'Sports betting / gambling', 'Regulated clinical hardware'],
+        customFocus: ''
+      };
+
       root.innerHTML =
+        '<section class="watch-form-card">' +
+          '<h2 class="view-toolbar-title">Founder Idea Lens ' + helpBtn('idea-lens', 'Founder Idea Lens') + '</h2>' +
+          '<p class="view-toolbar-desc">Tell the Synthesizer &amp; Adversarial Critic what kind of ideas fit your skills, timeline, and budget so irrelevant enterprise pitches get filtered out.</p>' +
+          '<form onsubmit="event.preventDefault(); saveIdeaLensForm()">' +
+            '<div class="lens-grid">' +
+              '<div class="form-field">' +
+                '<label for="lensBuilderMode">Builder Capacity</label>' +
+                '<select id="lensBuilderMode">' +
+                  '<option value="solo"' + (lens.builderMode === 'solo' ? ' selected' : '') + '>Solo Builder / Indie Founder</option>' +
+                  '<option value="small_team"' + (lens.builderMode === 'small_team' ? ' selected' : '') + '>Small Team (2–5 people)</option>' +
+                  '<option value="any"' + (lens.builderMode === 'any' ? ' selected' : '') + '>Any Scale (Broad Market)</option>' +
+                '</select>' +
+              '</div>' +
+              '<div class="form-field">' +
+                '<label for="lensMaxWeeks">Max MVP Build Time (weeks)</label>' +
+                '<input id="lensMaxWeeks" type="text" inputmode="numeric" value="' + esc(String(lens.maxMvpWeeks || 4)) + '" required />' +
+              '</div>' +
+              '<div class="form-field">' +
+                '<label for="lensPriceBand">Target Price Band</label>' +
+                '<input id="lensPriceBand" type="text" value="' + esc(lens.targetPriceBand || '$29–$299/mo') + '" required />' +
+              '</div>' +
+              '<div class="form-field lens-span-full">' +
+                '<label for="lensModels">Preferred Business Models (comma-separated)</label>' +
+                '<input id="lensModels" type="text" value="' + esc((lens.preferredModels || []).join(', ')) + '" required />' +
+              '</div>' +
+              '<div class="form-field lens-span-full">' +
+                '<label for="lensExcluded">Excluded / Avoid Domains (comma-separated)</label>' +
+                '<input id="lensExcluded" type="text" value="' + esc((lens.excludedDomains || []).join(', ')) + '" />' +
+              '</div>' +
+              '<div class="form-field lens-span-full">' +
+                '<label for="lensFocus">Optional Focus Note (skills, niches, or ecosystems you love)</label>' +
+                '<input id="lensFocus" type="text" placeholder="e.g. TypeScript/Cloudflare builder, love Shopify/n8n/accounting automation" value="' + esc(lens.customFocus || '') + '" />' +
+              '</div>' +
+            '</div>' +
+            '<div class="lens-actions">' +
+              '<span class="form-hint" style="margin:0">Applies automatically to both the AI Synthesizer, YC Tarpit Critic, and copyable Prompt Packs.</span>' +
+              '<button class="btn btn-primary" type="submit">Save Idea Lens</button>' +
+            '</div>' +
+          '</form>' +
+        '</section>' +
+
         '<section class="watch-form-card">' +
           '<h2 class="view-toolbar-title">Add Custom Watch Target ' + helpBtn('watchlists-overview', 'Custom Watchlists') + '</h2>' +
           '<p class="view-toolbar-desc">Point Signal Radar at specific competitors, communities, or hiring boards to monitor on every collection run.</p>' +
@@ -3446,7 +3970,7 @@ export function renderDashboardHtml(): string {
             '<div class="form-field">' +
               '<label for="wKind">Source Type</label>' +
               '<select id="wKind" onchange="updateWatchHint()">' +
-                '<option value="pricing_page">Pricing / Changelog Page (Diff Monitor)</option>' +
+                '<option value="pricing_page">Pricing / Changelog Page (Structured Diff)</option>' +
                 '<option value="subreddit">Subreddit ($0 Arctic Shift)</option>' +
                 '<option value="discourse_forum">Discourse Forum URL ($0 .json)</option>' +
                 '<option value="ats_company">Hiring Board (Greenhouse / Ashby / Lever)</option>' +

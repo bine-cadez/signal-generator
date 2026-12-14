@@ -61,6 +61,12 @@ export const WEAK_LINK_TERMS = new Set([
   "show", "made",
   "run", "running", "test", "testing", "control", "risk", "safety", "quality", "level", "based",
   "analysis", "platforms", "solution", "sdk", "api", "apis", "app", "ai", "engineer", "manager",
+  // Broad cross-domain nouns that caused v1 false merges (e.g., Bosnia FX + US SEC, Blender + 3B LLM, Rust cat blog + stdlib)
+  "compliance", "regulation", "regulations", "regulatory", "finance", "financial",
+  "creative", "content", "generation", "programming", "development", "design", "software",
+  "workflow", "workflows", "automation", "productivity", "integration", "integrations",
+  "utility", "utilities", "access", "documentation", "learning", "education", "beginners",
+  "b2b", "saas", "startup", "startups", "enterprise", "pricing", "cost", "reduction",
 ]);
 
 /** Industry names that heuristic summaries historically appended as "(Industry Name)". */

@@ -79,21 +79,27 @@ async function main() {
   }
 
   if (command === "triangulate") {
-    const clusters = await triangulateSignals(repo);
-    console.log(`Built ${clusters.length} triangulated multi-pillar clusters:\n`);
+    const clusters = await triangulateSignals(repo, {
+      embedder: llmClients.embed,
+      auditorLlm: extractLlm,
+    });
+    console.log(`Built ${clusters.length} audited multi-pillar clusters:\n`);
     for (const c of clusters.slice(0, 12)) {
       console.log(
-        `• [Score ${c.triangulationScore}] ${c.title} (${c.pillarCount} pillars, ${c.vectorCount} vectors, ${c.atomCount} signals)`,
+        `• [Score ${c.triangulationScore} | Coherence ${c.coherenceScore ?? 4}/5] ${c.title} (${c.pillarCount} pillars, ${c.vectorCount} vectors, ${c.atomCount} signals)`,
       );
     }
     return;
   }
 
   if (command === "synthesize") {
-    const synth = await synthesizeOpportunitiesDetailed(config, repo, synthLlm);
+    const synth = await synthesizeOpportunitiesDetailed(config, repo, synthLlm, {
+      criticLlm: llmClients.critic,
+      forceRegenerate: args.includes("--force"),
+    });
     const opps = synth.opportunities;
     console.log(
-      `Synthesized ${opps.length} opportunity dossiers (mode: ${synth.mode}; LLM: ${synthLlm.enabled ? `${synthLlm.provider}/${synthLlm.model}` : "$0 dossier_pack"}):\n`,
+      `Synthesized ${opps.length} vetted opportunity dossiers (${synth.quarantinedCount} quarantined, ${synth.cachedCount} cached; mode: ${synth.mode}; LLM: ${synthLlm.enabled ? `${synthLlm.provider}/${synthLlm.model}` : "$0 dossier_pack"}):\n`,
     );
     for (const w of synth.warnings) console.warn(`  ⚠️  ${w}`);
     for (let i = 0; i < opps.length; i++) {

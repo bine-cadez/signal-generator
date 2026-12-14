@@ -32,11 +32,17 @@ export interface WorkflowBindingLike<TParams = SignalWorkflowPayload> {
   get(id: string): Promise<WorkflowInstanceLike>;
 }
 
+/** Optional Cloudflare Workers AI binding (`"ai": { "binding": "AI" }` in wrangler.jsonc) for $0 edge embeddings. */
+export interface WorkersAiBindingLike {
+  run(model: string, input: Record<string, unknown>): Promise<{ data?: number[][] } | unknown>;
+}
+
 /**
  * Cloudflare Worker environment bindings (configured in `wrangler.jsonc` + `wrangler secret put`).
  */
 export interface CloudflareEnv {
   DB: D1DatabaseLike;
   SIGNAL_PIPELINE: WorkflowBindingLike<SignalWorkflowPayload>;
+  AI?: WorkersAiBindingLike;
   [key: string]: unknown;
 }

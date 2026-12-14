@@ -38,7 +38,16 @@ export interface RunCollectorsOptions {
   pillars?: PillarId[];
   maxItemsPerCollector?: number;
   concurrency?: number;
+  /** Ignore disabled-by-default / user override toggles (true when user triggers explicit collectorIds). */
+  includeDisabled?: boolean;
   onResult?: (result: CollectorRunResult) => void;
+}
+
+export function isCollectorEnabled(collector: Collector, overrides: Record<string, boolean>): boolean {
+  if (Object.prototype.hasOwnProperty.call(overrides, collector.descriptor.id)) {
+    return Boolean(overrides[collector.descriptor.id]);
+  }
+  return collector.descriptor.enabledByDefault;
 }
 
 export async function runCollectors(
@@ -46,6 +55,8 @@ export async function runCollectors(
   repo: SignalRepository,
   options: RunCollectorsOptions = {},
 ): Promise<CollectorRunResult[]> {
+  const overrides = await repo.getCollectorOverrides();
+  const explicitIds = Boolean(options.collectorIds?.length);
   let selected = ALL_COLLECTORS;
   if (options.collectorIds?.length) {
     const idSet = new Set(options.collectorIds);
@@ -61,6 +72,23 @@ export async function runCollectors(
 
   return mapWithConcurrency(selected, concurrency, async (collector) => {
     const start = Date.now();
+    const enabled = isCollectorEnabled(collector, overrides);
+
+    if (!explicitIds && !options.includeDisabled && !enabled) {
+      const result: CollectorRunResult = {
+        collectorId: collector.descriptor.id,
+        pillar: collector.descriptor.pillar,
+        status: "skipped",
+        fetched: 0,
+        inserted: 0,
+        durationMs: Date.now() - start,
+        message: "Disabled (opt-in / muted in Sources)",
+      };
+      await repo.logCollectorRun(result);
+      options.onResult?.(result);
+      return result;
+    }
+
     if (!collector.isConfigured(config)) {
       const result: CollectorRunResult = {
         collectorId: collector.descriptor.id,
@@ -107,9 +135,10 @@ export async function runCollectors(
   });
 }
 
-export function getCollectorCatalog(config: AppConfig) {
+export function getCollectorCatalog(config: AppConfig, overrides: Record<string, boolean> = {}) {
   return ALL_COLLECTORS.map((c) => ({
     ...c.descriptor,
     configured: c.isConfigured(config),
+    enabled: isCollectorEnabled(c, overrides),
   }));
 }

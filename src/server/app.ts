@@ -94,6 +94,24 @@ const WatchTargetSchema = z.object({
   target: z.string().trim().min(1).max(500),
 });
 
+const OpportunityStatusSchema = z.object({
+  status: z.enum(["active", "shortlisted", "dismissed", "quarantined"]),
+  dismissReason: z.string().trim().max(160).nullable().optional(),
+});
+
+const CollectorToggleSchema = z.object({
+  enabled: z.boolean(),
+});
+
+const IdeaLensSchema = z.object({
+  builderMode: z.enum(["solo", "small_team", "any"]),
+  preferredModels: z.array(z.string().trim().min(1).max(60)).min(1).max(12),
+  targetPriceBand: z.string().trim().min(1).max(60),
+  maxMvpWeeks: z.number().int().min(1).max(26),
+  excludedDomains: z.array(z.string().trim().min(1).max(80)).max(15),
+  customFocus: z.string().trim().max(400),
+});
+
 const RunBodySchema = z
   .object({
     collectorIds: z.array(z.string().max(80)).max(100).optional(),
@@ -343,10 +361,14 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
   });
 
   app.get("/api/overview", async (c) => {
-    const [stats, snap] = await Promise.all([repo.getOverviewStats(), backend.getSnapshot()]);
+    const [stats, snap, overrides] = await Promise.all([
+      repo.getOverviewStats(),
+      backend.getSnapshot(),
+      repo.getCollectorOverrides(),
+    ]);
     const clients = createStageLlmClients(config);
-    const catalog = getCollectorCatalog(config);
-    const configuredCount = catalog.filter((x) => x.configured).length;
+    const catalog = getCollectorCatalog(config, overrides);
+    const configuredCount = catalog.filter((x) => x.configured && x.enabled).length;
     return c.json({
       ...stats,
       pillars: PILLAR_META,
@@ -362,6 +384,8 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
         extractModel: clients.extract.model,
         extractEnabled: clients.extract.enabled,
         synthModel: clients.synth.model,
+        criticModel: clients.critic.model,
+        embedModel: clients.embed.enabled ? `${clients.embed.provider}/${clients.embed.model}` : "tfidf-lexical",
         maxCallsPerRun: config.maxLlmCallsPerRun,
       },
       runningJob: snap.currentJob?.kind ?? null,
@@ -372,16 +396,33 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
   });
 
   app.get("/api/sources", async (c) => {
-    const catalog = getCollectorCatalog(config);
-    const latestRuns = await repo.getLatestCollectorRuns();
+    const [overrides, latestRuns, yieldStats] = await Promise.all([
+      repo.getCollectorOverrides(),
+      repo.getLatestCollectorRuns(),
+      repo.getCollectorYieldStats(),
+    ]);
+    const catalog = getCollectorCatalog(config, overrides);
     const runs = new Map(latestRuns.map((r) => [r.collectorId, r]));
+    const yields = new Map(yieldStats.map((y) => [y.source, y]));
     return c.json({
       pillars: PILLAR_META,
       sources: catalog.map((s) => ({
         ...s,
         lastRun: runs.get(s.id) ?? null,
+        yieldStat: yields.get(s.id) ?? null,
       })),
     });
+  });
+
+  app.patch("/api/sources/:id", async (c) => {
+    const collectorId = c.req.param("id");
+    const known = getCollectorCatalog(config).some((s) => s.id === collectorId);
+    if (!known) return c.json({ error: "Unknown collector id" }, 404);
+    const body = await c.req.json().catch(() => null);
+    const parsed = CollectorToggleSchema.safeParse(body);
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    await repo.setCollectorEnabled(collectorId, parsed.data.enabled);
+    return c.json({ ok: true, id: collectorId, enabled: parsed.data.enabled });
   });
 
   app.get("/api/signals", async (c) => {
@@ -402,9 +443,38 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
   });
 
   app.get("/api/opportunities", async (c) => {
-    const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") || 30) || 30));
-    const opportunities = await repo.listOpportunities(limit);
+    const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") || 50) || 50));
+    const rawStatus = c.req.query("status") || "visible";
+    const status = (
+      ["visible", "active", "shortlisted", "dismissed", "quarantined", "all"].includes(rawStatus)
+        ? rawStatus
+        : "visible"
+    ) as "visible" | "active" | "shortlisted" | "dismissed" | "quarantined" | "all";
+    const opportunities = await repo.listOpportunities({ limit, status });
     return c.json({ count: opportunities.length, opportunities });
+  });
+
+  app.patch("/api/opportunities/:id/status", async (c) => {
+    const id = Number(c.req.param("id"));
+    if (!Number.isFinite(id)) return c.json({ error: "Invalid opportunity id" }, 400);
+    const body = await c.req.json().catch(() => null);
+    const parsed = OpportunityStatusSchema.safeParse(body);
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    const updated = await repo.updateOpportunityStatus(id, parsed.data.status, parsed.data.dismissReason ?? null);
+    if (!updated) return c.json({ error: "Opportunity not found" }, 404);
+    return c.json({ ok: true, opportunity: updated });
+  });
+
+  app.get("/api/idea-lens", async (c) => {
+    return c.json({ lens: await repo.getIdeaLens() });
+  });
+
+  app.put("/api/idea-lens", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = IdeaLensSchema.safeParse(body);
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    const saved = await repo.saveIdeaLens(parsed.data);
+    return c.json({ ok: true, lens: saved });
   });
 
   app.get("/api/export/markdown", async (c) => {

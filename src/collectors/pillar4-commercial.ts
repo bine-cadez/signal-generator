@@ -3,15 +3,18 @@ import { fetchJson, fetchText, mapWithConcurrency, parseXmlFeed } from "../utils
 import { stripHtml } from "../utils/text.js";
 import type { Collector } from "./types.js";
 
+const NEWS_NOISE_REGEX =
+  /\b(nfl|nba|mlb|nhl|premier league|champions league|world cup|box office|celebrity|kardashian|grammys?|oscars?|horoscope|weather forecast)\b/i;
+
 export const googleTrendsRssCollector: Collector = {
   descriptor: {
     id: "google_trends_rss",
-    name: "Google Trends Daily Breakout Searches",
+    name: "Google Trends Daily Breakout Searches (Opt-in)",
     pillar: "4_commercial_intent",
     costTier: "free_no_key",
-    estimatedCostNote: "$0 — public Google Trends Daily RSS (replaces archived pytrends)",
-    description: "Real-time US breakout search queries with approximate traffic estimates",
-    enabledByDefault: true,
+    estimatedCostNote: "$0 — public Google Trends Daily RSS (opt-in; heavy sports/celebrity traffic)",
+    description: "Real-time US breakout search queries — disabled by default to avoid sports & pop-culture noise",
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -20,23 +23,26 @@ export const googleTrendsRssCollector: Collector = {
     });
     const entries = parseXmlFeed(xml);
 
-    return entries.slice(0, maxItems).map((e) => {
-      const trafficStr = e.extra?.approxTraffic || "";
-      const trafficNum = Number(trafficStr.replace(/[^0-9]/g, "")) || 1000;
-      const headline = e.extra?.newsHeadline ? ` — Related news: ${e.extra.newsHeadline}` : "";
-      return {
-        source: "google_trends_rss",
-        externalId: `${e.title.toLowerCase()}:${(e.publishedAt || "").slice(0, 10)}`,
-        pillar: "4_commercial_intent" as const,
-        defaultVectors: ["timing_trigger" as const, "willingness_to_pay" as const],
-        title: `[Google Trends ${trafficStr || "Breakout"}] ${e.title}`,
-        body: `Breakout search trend "${e.title}" (${trafficStr || "rising"} searches)${headline}. ${stripHtml(e.summary)}`,
-        url: e.link || `https://trends.google.com/trends/explore?q=${encodeURIComponent(e.title)}`,
-        publishedAt: e.publishedAt,
-        engagementScore: Math.log10(Math.max(100, trafficNum)) * 12,
-        metadata: { approxTraffic: trafficStr, newsHeadline: e.extra?.newsHeadline },
-      };
-    });
+    return entries
+      .filter((e) => !NEWS_NOISE_REGEX.test(`${e.title} ${e.extra?.newsHeadline || ""}`) && !/\bvs\.?\b/i.test(e.title))
+      .slice(0, maxItems)
+      .map((e) => {
+        const trafficStr = e.extra?.approxTraffic || "";
+        const trafficNum = Number(trafficStr.replace(/[^0-9]/g, "")) || 1000;
+        const headline = e.extra?.newsHeadline ? ` — Related news: ${e.extra.newsHeadline}` : "";
+        return {
+          source: "google_trends_rss",
+          externalId: `${e.title.toLowerCase()}:${(e.publishedAt || "").slice(0, 10)}`,
+          pillar: "4_commercial_intent" as const,
+          defaultVectors: ["timing_trigger" as const],
+          title: `[Google Trends ${trafficStr || "Breakout"}] ${e.title}`,
+          body: `Breakout search trend "${e.title}" (${trafficStr || "rising"} searches)${headline}. ${stripHtml(e.summary)}`,
+          url: e.link || `https://trends.google.com/trends/explore?q=${encodeURIComponent(e.title)}`,
+          publishedAt: e.publishedAt,
+          engagementScore: Math.log10(Math.max(100, trafficNum)) * 12,
+          metadata: { approxTraffic: trafficStr, newsHeadline: e.extra?.newsHeadline },
+        };
+      });
   },
 };
 
@@ -46,8 +52,9 @@ export const googleNewsTriggersCollector: Collector = {
     name: "Google News Market-Trigger Scanner",
     pillar: "4_commercial_intent",
     costTier: "free_no_key",
-    estimatedCostNote: "$0 — public Google News RSS search",
-    description: "Monitors real-time industry shocks: vendor pricing backlash, supply shortages, tariffs, compliance mandates, and product sunsets",
+    estimatedCostNote: "$0 — public Google News RSS search (B2B/SaaS/SMB catalysts)",
+    description:
+      "Monitors vendor pricing backlash, product sunsets, PE acquisitions, and compliance deadlines that force buyers to switch",
     enabledByDefault: true,
   },
   isConfigured: () => true,
@@ -60,7 +67,9 @@ export const googleNewsTriggersCollector: Collector = {
       try {
         const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`;
         const xml = await fetchText(url, { userAgent: config.userAgent });
-        const entries = parseXmlFeed(xml).slice(0, perQuery);
+        const entries = parseXmlFeed(xml)
+          .filter((e) => !NEWS_NOISE_REGEX.test(`${e.title} ${e.summary}`))
+          .slice(0, perQuery);
         for (const e of entries) {
           if (seen.has(e.title)) continue;
           seen.add(e.title);
@@ -89,12 +98,12 @@ export const googleNewsTriggersCollector: Collector = {
 export const wikimediaSpikesCollector: Collector = {
   descriptor: {
     id: "wikimedia_spikes",
-    name: "Wikimedia Global Attention Spikes",
+    name: "Wikimedia Global Attention Spikes (Opt-in)",
     pillar: "4_commercial_intent",
     costTier: "free_no_key",
-    estimatedCostNote: "$0 — official Wikimedia REST Pageviews API",
-    description: "Tracks the fastest-surging Wikipedia topics globally — captures sudden mass-market consumer, tech, and policy interest",
-    enabledByDefault: true,
+    estimatedCostNote: "$0 — official Wikimedia REST Pageviews API (opt-in; mostly pop-culture/celebrities)",
+    description: "Tracks surging Wikipedia articles globally — disabled by default to prevent pop-culture noise",
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -133,7 +142,7 @@ export const wikimediaSpikesCollector: Collector = {
 };
 
 export const pillar4Collectors: Collector[] = [
-  googleTrendsRssCollector,
   googleNewsTriggersCollector,
+  googleTrendsRssCollector,
   wikimediaSpikesCollector,
 ];

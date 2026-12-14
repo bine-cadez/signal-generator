@@ -32,19 +32,19 @@ export const PILLAR_META: Record<
     number: 3,
     label: "Dev Friction & Glue Code",
     shortLabel: "Dev Friction",
-    description: "High-reaction open issues, SDK momentum, and new AI/open-source capabilities",
+    description: "High-reaction open issues, n8n glue templates, abandoned OSS, and SDK momentum",
   },
   "4_commercial_intent": {
     number: 4,
     label: "Commercial Intent & Demand",
     shortLabel: "Commercial",
-    description: "Breakout searches, attention spikes, news triggers, and paid acquisition signals",
+    description: "Pricing backlash, product sunsets, compliance shocks, and semantic commercial search",
   },
   "5_hiring_freelance": {
     number: 5,
     label: "Hiring & Freelance Spend",
     shortLabel: "Hiring",
-    description: "Job descriptions, compensation bands, and repeatable tasks paid for with human labor",
+    description: "Software-shaped manual ops roles and compensation bands paid with human labor",
   },
   "6_regulatory_legal": {
     number: 6,
@@ -80,13 +80,13 @@ export const PILLAR_META: Record<
     number: 11,
     label: "Science, Grants & Patents",
     shortLabel: "Science",
-    description: "Academic breakthroughs, R&D grants, and technical unlocks making old problems solvable",
+    description: "Curated daily AI papers, R&D grants, and technical unlocks making old problems solvable",
   },
   "12_events_monitors": {
     number: 12,
     label: "Shocks, Odds & Change Monitors",
     shortLabel: "Events/Odds",
-    description: "Prediction market odds, pricing page diffs, and sudden exogenous market triggers",
+    description: "Economic/policy prediction odds, structured pricing diffs, and exogenous market triggers",
   },
 };
 
@@ -96,6 +96,21 @@ export type SignalVector =
   | "timing_trigger"
   | "capability_enabler"
   | "market_saturation";
+
+export type BuyerType =
+  | "b2b_smb"
+  | "b2b_midmarket"
+  | "b2b_enterprise"
+  | "developer"
+  | "prosumer"
+  | "consumer"
+  | "gov_civic";
+
+export type PainFrequency = "daily" | "weekly" | "monthly" | "one_off";
+
+export type MarketState = "open_wedge" | "incumbent_gap" | "crowded_clones";
+
+export type OpportunityStatus = "active" | "shortlisted" | "dismissed" | "quarantined";
 
 export type CostTier = "free_no_key" | "free_key" | "micro_payg";
 
@@ -118,6 +133,8 @@ export interface RawItemRecord extends RawItemInput {
   id: number;
   collectedAt: string;
   processed: boolean;
+  discarded?: boolean;
+  discardReason?: string | null;
 }
 
 export interface SignalAtomInput {
@@ -137,6 +154,13 @@ export interface SignalAtomInput {
   sourceUrl: string;
   publishedAt: string;
   extractionMode: "llm" | "heuristic";
+  /** Structured JTBD & commercial quality metadata (v2). */
+  jobToBeDone?: string;
+  brokenConstraint?: string;
+  currentWorkaround?: string;
+  buyerType?: BuyerType;
+  painFrequency?: PainFrequency;
+  jurisdiction?: string;
 }
 
 export interface SignalAtomRecord extends SignalAtomInput {
@@ -159,13 +183,39 @@ export interface TriangulatedCluster {
   topKeywords: string[];
   atomIds: number[];
   atoms?: SignalAtomRecord[];
+  coherenceScore?: number;
+  coherenceNote?: string | null;
+  clusterHash?: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
+export interface OpportunityScorecard {
+  painSeverity: number; // 0..10
+  wtpProof: number; // 0..10
+  timingCatalyst: number; // 0..10
+  soloFit: number; // 0..10
+  distributionClarity: number; // 0..10
+  antiTarpit: number; // 0..10
+}
+
+export interface AlternativeWedge {
+  title: string;
+  businessType: string;
+  angle: string;
+  mvp: string;
+}
+
+export interface ValidationStep {
+  step: string;
+  channel: string;
+  goal: string;
+}
+
 export interface OpportunityDossier {
   id: number;
-  clusterId: number;
+  clusterId: number | null;
+  opportunityKey?: string;
   title: string;
   businessType: string;
   oneLiner: string;
@@ -177,13 +227,56 @@ export interface OpportunityDossier {
   monetizationModel: string;
   distributionChannel: string;
   saturationCheck: string;
+  marketState?: MarketState;
+  namedCompetitors?: string[];
   devilsAdvocateRisks: string[];
   evidenceLinks: Array<{ title: string; url: string; pillar: PillarId; vector: SignalVector }>;
   convictionScore: number; // 0..100
+  scorecard?: OpportunityScorecard | null;
+  tarpitCheck?: string | null;
+  alternativeWedges?: AlternativeWedge[];
+  validationPlan?: ValidationStep[];
+  status?: OpportunityStatus;
+  dismissReason?: string | null;
+  quarantineReason?: string | null;
   synthesisMode: "llm" | "dossier_pack";
   promptPack: string;
+  clusterHash?: string | null;
+  runsSeen?: number;
+  previousScore?: number | null;
+  firstSeenAt?: string;
+  lastSeenAt?: string;
   createdAt: string;
 }
+
+export interface IdeaLens {
+  builderMode: "solo" | "small_team" | "any";
+  preferredModels: string[];
+  targetPriceBand: string;
+  maxMvpWeeks: number;
+  excludedDomains: string[];
+  customFocus: string;
+}
+
+export const DEFAULT_IDEA_LENS: IdeaLens = {
+  builderMode: "solo",
+  preferredModels: [
+    "B2B Micro-SaaS",
+    "DevTool",
+    "Ecosystem Plugin",
+    "Data / Monitoring Tool",
+    "Productized Service",
+  ],
+  targetPriceBand: "$29–$299/mo",
+  maxMvpWeeks: 4,
+  excludedDomains: [
+    "Enterprise banking / sovereign FX",
+    "Sports betting / gambling",
+    "Regulated clinical hardware",
+    "Two-sided consumer social networks",
+  ],
+  customFocus: "",
+};
 
 export interface CollectorDescriptor {
   id: string;
@@ -209,6 +302,14 @@ export interface CollectorRunResult {
 export interface CollectorRunRecord extends CollectorRunResult {
   id: number;
   startedAt: string;
+}
+
+export interface CollectorYieldStat {
+  source: string;
+  totalRaw: number;
+  processedRaw: number;
+  keptAtoms: number;
+  discardedRaw: number;
 }
 
 export interface WatchTarget {

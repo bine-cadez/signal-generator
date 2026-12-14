@@ -8,15 +8,16 @@
     "enabled": true
   },
 
-  // Daily scheduled pipeline run at 08:00 UTC (adjust cron as desired)
+  // Sweet-spot 3x/week schedule (Mon/Wed/Fri at 08:00 UTC): stronger multi-day cluster convergence
+  // and keeps total Cloudflare ($5) + frontier LLM spend around ~$9-$11/month.
   "triggers": {
-    "crons": ["0 8 * * *"]
+    "crons": ["0 8 * * 1,3,5"]
   },
 
   // Serverless SQLite database — create once with:
   //   npx wrangler d1 create signal-radar
   // then replace database_id below and apply migrations:
-  //   npx wrangler d1 migrations apply signal-radar --remote
+  //   npm run cf:migrate:remote
   "d1_databases": [
     {
       "binding": "DB",
@@ -25,6 +26,11 @@
       "migrations_dir": "migrations"
     }
   ],
+
+  // $0 edge semantic embeddings via Workers AI (@cf/baai/bge-base-en-v1.5, 10k free neurons/day)
+  "ai": {
+    "binding": "AI"
+  },
 
   // Durable multi-step pipeline execution (included in the $5/mo Workers Paid plan)
   "workflows": [
@@ -36,17 +42,19 @@
   ],
 
   // Non-secret defaults. Put secrets via `npx wrangler secret put <NAME>`:
-  //   OPENROUTER_API_KEY, DASHBOARD_PASSWORD, GITHUB_TOKEN, DISCORD_WEBHOOK_URL, etc.
+  //   OPENROUTER_API_KEY, DASHBOARD_PASSWORD, GITHUB_TOKEN, SERPER_API_KEY, APIFY_TOKEN, DISCORD_WEBHOOK_URL, etc.
   "vars": {
     "DASHBOARD_USER": "admin",
-    "CRON_SCHEDULE": "0 8 * * *",
+    "CRON_SCHEDULE": "0 8 * * 1,3,5",
     "MAX_ITEMS_PER_COLLECTOR": "25",
     "LLM_PROVIDER": "openrouter",
-    "LLM_MODEL": "openai/gpt-4o-mini",
-    "LLM_EXTRACT_MODEL": "openai/gpt-4o-mini",
-    "LLM_SYNTH_MODEL": "openai/gpt-4.1-mini",
+    "LLM_MODEL": "openai/gpt-4.1-mini",
+    "LLM_EXTRACT_MODEL": "openai/gpt-4.1-mini",
+    "LLM_SYNTH_MODEL": "anthropic/claude-sonnet-4",
+    "LLM_CRITIC_MODEL": "anthropic/claude-sonnet-4",
+    "LLM_EMBED_MODEL": "openai/text-embedding-3-small",
     "LLM_EXTRACT_MODE": "auto",
-    "MAX_LLM_CALLS_PER_RUN": "80",
-    "USER_AGENT": "SignalRadar/1.0 (https://github.com/bine-cadez/signal-generator; bine.cadez@gmail.com)"
+    "MAX_LLM_CALLS_PER_RUN": "90",
+    "USER_AGENT": "SignalRadar/2.0 (https://github.com/bine-cadez/signal-generator; bine.cadez@gmail.com)"
   }
 }

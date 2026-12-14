@@ -9,14 +9,24 @@ export const cfpbComplaintsCollector: Collector = {
     name: "CFPB Consumer Financial Complaints",
     pillar: "9_complaints_civic",
     costTier: "free_no_key",
-    estimatedCostNote: "$0 — official unauthenticated CFPB Elasticsearch JSON API",
+    estimatedCostNote: "$0 — official unauthenticated CFPB Elasticsearch JSON API (no_aggs fast mode)",
     description: "Real consumer narratives detailing banking, credit, mortgage, fintech, loan, and debt-collection breakdowns",
     enabledByDefault: true,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
-    const minDate = new Date(Date.now() - 180 * 86400_000).toISOString().slice(0, 10);
-    const url = `https://www.consumerfinance.gov/data-research/consumer-complaints/search/api/v1/?size=${Math.min(maxItems, 20)}&has_narrative=true&date_received_min=${minDate}&sort=created_date_desc`;
+    // `no_aggs=true` skips heavy Elasticsearch facet aggregations that cause CFPB timeouts.
+    // Filter to payments/money-transfer/banking/mortgage (avoiding credit-bureau dispute noise).
+    // Note: CFPB API v1 may omit free-text `complaint_what_happened` narratives; when omitted,
+    // aggregate the latest structured complaints by (product, issue, sub_issue) into spike patterns.
+    const sampleSize = Math.min(Math.max(maxItems * 4, 40), 80);
+    const url =
+      `https://www.consumerfinance.gov/data-research/consumer-complaints/search/api/v1/` +
+      `?size=${sampleSize}&no_aggs=true&sort=created_date_desc` +
+      `&product=${encodeURIComponent("Money transfer, virtual currency, or money service")}` +
+      `&product=${encodeURIComponent("Checking or savings account")}` +
+      `&product=${encodeURIComponent("Mortgage")}` +
+      `&product=${encodeURIComponent("Prepaid card")}`;
     const data = await fetchJson<{
       hits?: {
         hits?: Array<{
@@ -28,17 +38,20 @@ export const cfpbComplaintsCollector: Collector = {
             issue?: string;
             sub_issue?: string;
             company?: string;
+            company_response?: string;
             complaint_what_happened?: string;
             date_received?: string;
             state?: string;
           };
         }>;
       };
-    }>(url, { userAgent: config.userAgent, timeoutMs: 15_000 });
+    }>(url, { userAgent: config.userAgent, timeoutMs: 25_000, retries: 2, retryBaseMs: 800 });
 
-    return (data.hits?.hits ?? [])
-      .filter((h) => h._source?.complaint_what_happened)
-      .map((h) => {
+    const hits = (data.hits?.hits ?? []).filter((h) => Boolean(h._source));
+    const withNarratives = hits.filter((h) => (h._source?.complaint_what_happened || "").length >= 120);
+
+    if (withNarratives.length >= 3) {
+      return withNarratives.slice(0, maxItems).map((h) => {
         const s = h._source!;
         return {
           source: "cfpb_complaints",
@@ -52,9 +65,83 @@ export const cfpbComplaintsCollector: Collector = {
           ),
           url: `https://www.consumerfinance.gov/data-research/consumer-complaints/search/detail/${s.complaint_id || h._id}`,
           publishedAt: s.date_received,
-          engagementScore: 22,
+          engagementScore: 24,
           industryHint: "Fintech, Tax & Accounting",
           metadata: { company: s.company, product: s.product, issue: s.issue, state: s.state },
+        };
+      });
+    }
+
+    // Aggregate structured complaints by (product, issue, sub_issue) so each item represents
+    // a concrete recurring financial-ops breakdown across real institutions.
+    type Bucket = {
+      product: string;
+      subProduct: string;
+      issue: string;
+      subIssue: string;
+      count: number;
+      companies: Set<string>;
+      states: Set<string>;
+      latestDate?: string;
+      sampleId: string;
+    };
+    const buckets = new Map<string, Bucket>();
+    for (const h of hits) {
+      const s = h._source!;
+      const product = (s.product || "Financial Services").trim();
+      const subProduct = (s.sub_product || "").trim();
+      const issue = (s.issue || "Service breakdown").trim();
+      const subIssue = (s.sub_issue || "").trim();
+      const key = `${product}::${issue}::${subIssue}`.toLowerCase();
+      const existing = buckets.get(key);
+      if (existing) {
+        existing.count += 1;
+        if (s.company) existing.companies.add(s.company);
+        if (s.state) existing.states.add(s.state);
+      } else {
+        buckets.set(key, {
+          product,
+          subProduct,
+          issue,
+          subIssue,
+          count: 1,
+          companies: new Set(s.company ? [s.company] : []),
+          states: new Set(s.state ? [s.state] : []),
+          latestDate: s.date_received,
+          sampleId: String(s.complaint_id || h._id),
+        });
+      }
+    }
+
+    return [...buckets.values()]
+      .sort((a, b) => b.count - a.count)
+      .slice(0, maxItems)
+      .map((b) => {
+        const companyList = [...b.companies].slice(0, 5).join(", ");
+        const stateList = [...b.states].slice(0, 8).join(", ");
+        const detail = b.subIssue ? `${b.issue} — ${b.subIssue}` : b.issue;
+        const dateTag = (b.latestDate || "").slice(0, 10) || "recent";
+        return {
+          source: "cfpb_complaints",
+          externalId: `cfpb:${dateTag}:${b.sampleId}`,
+          pillar: "9_complaints_civic" as const,
+          defaultVectors: ["pain_friction" as const],
+          title: `[CFPB Spike ×${b.count} | ${b.product}] ${detail}`,
+          body: truncate(
+            `CFPB regulatory complaint cluster (${b.count} recent filings in sample). Product: ${b.product}${b.subProduct ? ` (${b.subProduct})` : ""}. Failure mode: ${detail}. Affected institutions (${b.companies.size}): ${companyList || "multiple"}. States: ${stateList || "US-wide"}. Signals operational, fraud-detection, reconciliation, or compliance friction in financial workflows.`,
+            2000,
+          ),
+          url: `https://www.consumerfinance.gov/data-research/consumer-complaints/search/detail/${b.sampleId}`,
+          publishedAt: b.latestDate,
+          engagementScore: Math.min(60, 18 + b.count * 4),
+          industryHint: "Fintech, Tax & Accounting",
+          metadata: {
+            product: b.product,
+            issue: b.issue,
+            subIssue: b.subIssue,
+            complaintCount: b.count,
+            companies: [...b.companies].slice(0, 6),
+          },
         };
       });
   },
@@ -172,17 +259,17 @@ export const nhtsaRecallsCollector: Collector = {
 export const socrataPermitsCollector: Collector = {
   descriptor: {
     id: "socrata_permits",
-    name: "Municipal Socrata Building Permits & Local Ops",
+    name: "Municipal Socrata Commercial Permits & Bottlenecks",
     pillar: "9_complaints_civic",
     costTier: "free_no_key",
-    estimatedCostNote: "$0 — open municipal Socrata SODA JSON API (SF Building Permits)",
-    description: "Real-world construction, remodeling, solar, and commercial permitting activity — captures local SMB/proptech/trades demand",
+    estimatedCostNote: "$0 — open municipal Socrata SODA JSON API (SF Commercial/Cancelled Permits)",
+    description: "Tracks high-value commercial permits, EV/solar installs, and stalled/cancelled permitting bottlenecks",
     enabledByDefault: true,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
     const limit = Math.min(maxItems, 15);
-    const url = `https://data.sfgov.org/resource/i98e-djp9.json?$limit=${limit}&$order=filed_date+DESC`;
+    const url = `https://data.sfgov.org/resource/i98e-djp9.json?$limit=${limit * 2}&$order=filed_date+DESC`;
     const rows = await fetchJson<
       Array<{
         permit_number: string;
@@ -198,19 +285,27 @@ export const socrataPermitsCollector: Collector = {
     >(url, { userAgent: config.userAgent });
 
     return rows
-      .filter((r) => r.description)
+      .filter((r) => {
+        if (!r.description) return false;
+        const cost = Number(r.estimated_cost ?? 0);
+        const isStalled = /cancel|expir|revok|disapprov|nov#/i.test(`${r.status || ""} ${r.description}`);
+        const isHighValue = cost >= 40_000 || /\b(solar|ev charger|adu|commercial|seismic|office|restaurant)\b/i.test(r.description);
+        return isStalled || isHighValue;
+      })
+      .slice(0, limit)
       .map((r) => {
         const cost = Number(r.estimated_cost ?? 0);
+        const isStalled = /cancel|expir|revok|disapprov|nov#/i.test(`${r.status || ""} ${r.description}`);
         return {
           source: "socrata_permits",
           externalId: r.permit_number,
           pillar: "9_complaints_civic" as const,
-          defaultVectors: ["willingness_to_pay" as const, "pain_friction" as const],
+          defaultVectors: isStalled ? ["pain_friction" as const, "willingness_to_pay" as const] : ["willingness_to_pay" as const],
           title: `[Building Permit${cost ? ` $${cost.toLocaleString()}` : ""} | ${r.status || "Filed"}] ${truncate(r.description || "Permit", 90)}`,
           body: `Type: ${r.permit_type_definition || "Construction"}. Use: ${r.existing_use || ""} -> ${r.proposed_use || ""}. Neighborhood: ${r.neighborhoods_analysis_boundaries || "SF"}. Cost est: $${cost.toLocaleString()}. Details: ${r.description}`,
           url: `https://data.sfgov.org/Housing-and-Buildings/Building-Permits/i98e-djp9`,
           publishedAt: r.filed_date,
-          engagementScore: Math.log10(Math.max(1000, cost)) * 5,
+          engagementScore: Math.log10(Math.max(1000, cost)) * 5 + (isStalled ? 8 : 0),
           industryHint: "Real Estate, Construction & Trades",
           metadata: { status: r.status, estimatedCost: cost, permitType: r.permit_type_definition },
         };

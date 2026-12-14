@@ -1,5 +1,6 @@
 import type { AppConfig, LlmProviderName } from "../config.js";
 import { fetchJson, HttpError } from "../utils/http.js";
+import { createEmbeddingClient, type EmbeddingClient } from "./embeddings.js";
 
 export interface LlmClient {
   readonly provider: LlmProviderName;
@@ -189,13 +190,17 @@ export function createLlmClient(config: AppConfig, options: LlmClientOptions = {
 export interface StageLlmClients {
   extract: LlmClient;
   synth: LlmClient;
+  critic: LlmClient;
+  embed: EmbeddingClient;
   budget: LlmCallBudget;
 }
 
 /**
- * Build the per-run pair of stage clients sharing ONE call budget (MAX_LLM_CALLS_PER_RUN):
+ * Build the per-run stage clients sharing ONE call budget (MAX_LLM_CALLS_PER_RUN):
  * - extract: LLM_EXTRACT_MODEL (disabled when LLM_EXTRACT_MODE=heuristic → $0 extraction)
  * - synth:   LLM_SYNTH_MODEL
+ * - critic:  LLM_CRITIC_MODEL (defaults to LLM_SYNTH_MODEL)
+ * - embed:   Cloudflare Workers AI ($0) or OpenRouter/OpenAI/Gemini/Ollama embeddings
  */
 export function createStageLlmClients(config: AppConfig, budget = createLlmBudget(config.maxLlmCallsPerRun)): StageLlmClients {
   return {
@@ -205,6 +210,8 @@ export function createStageLlmClients(config: AppConfig, budget = createLlmBudge
       disabled: config.llmExtractMode === "heuristic",
     }),
     synth: createLlmClient(config, { modelOverride: config.llmSynthModel, budget }),
+    critic: createLlmClient(config, { modelOverride: config.llmCriticModel, budget }),
+    embed: createEmbeddingClient(config, { budget }),
     budget,
   };
 }

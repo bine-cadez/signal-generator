@@ -3,6 +3,67 @@ import { fetchJson, fetchText, parseXmlFeed } from "../utils/http.js";
 import { truncate } from "../utils/text.js";
 import type { Collector } from "./types.js";
 
+export const hfDailyPapersCollector: Collector = {
+  descriptor: {
+    id: "hf_daily_papers",
+    name: "Hugging Face Curated Daily AI Papers",
+    pillar: "11_science_patents",
+    costTier: "free_no_key",
+    estimatedCostNote: "$0 — official Hugging Face Daily Papers public JSON API",
+    description:
+      "Community-upvoted practical AI/multimodal/agent research papers — dramatically higher signal than raw arXiv firehoses",
+    enabledByDefault: true,
+  },
+  isConfigured: () => true,
+  async collect({ config, maxItems }) {
+    const papers = await fetchJson<
+      Array<{
+        publishedAt?: string;
+        title?: string;
+        summary?: string;
+        paper?: {
+          id?: string;
+          title?: string;
+          summary?: string;
+          upvotes?: number;
+          publishedAt?: string;
+          authors?: Array<{ name?: string }>;
+        };
+      }>
+    >("https://huggingface.co/api/daily_papers", { userAgent: config.userAgent, timeoutMs: 10_000 });
+
+    return (Array.isArray(papers) ? papers : [])
+      .map((item) => {
+        const p = item.paper ?? {};
+        return {
+          id: p.id || item.title || "",
+          title: (p.title || item.title || "").replace(/\s+/g, " ").trim(),
+          summary: (p.summary || item.summary || "").replace(/\s+/g, " ").trim(),
+          upvotes: p.upvotes ?? 0,
+          publishedAt: p.publishedAt || item.publishedAt,
+          author: p.authors?.[0]?.name,
+        };
+      })
+      .filter((p) => p.title && p.upvotes >= 8)
+      .sort((a, b) => b.upvotes - a.upvotes)
+      .slice(0, Math.min(maxItems, 15))
+      .map((p) => ({
+        source: "hf_daily_papers",
+        externalId: p.id,
+        pillar: "11_science_patents" as const,
+        defaultVectors: ["capability_enabler" as const],
+        title: `[HF Paper ⬆${p.upvotes}] ${truncate(p.title, 110)}`,
+        body: truncate(p.summary || p.title, 2200),
+        url: p.id ? `https://huggingface.co/papers/${encodeURIComponent(p.id)}` : "https://huggingface.co/papers",
+        author: p.author,
+        publishedAt: p.publishedAt,
+        engagementScore: Math.min(75, p.upvotes * 1.4),
+        industryHint: "AI, DevTools & Cloud Infra",
+        metadata: { upvotes: p.upvotes, paperId: p.id },
+      }));
+  },
+};
+
 export const openAlexPapersCollector: Collector = {
   descriptor: {
     id: "openalex_papers",
@@ -52,12 +113,12 @@ export const openAlexPapersCollector: Collector = {
 export const arxivPreprintsCollector: Collector = {
   descriptor: {
     id: "arxiv_preprints",
-    name: "arXiv Frontier Preprints (AI, Robotics, Bio, Quant)",
+    name: "arXiv Raw Preprint Stream (Opt-in)",
     pillar: "11_science_patents",
     costTier: "free_no_key",
-    estimatedCostNote: "$0 — official arXiv Atom API",
-    description: "Fresh technical preprints across AI agents, robotics, healthcare/bio, and optimization unlocking new product wedges",
-    enabledByDefault: true,
+    estimatedCostNote: "$0 — official arXiv Atom API (opt-in; hf_daily_papers is curated by default)",
+    description: "Unfiltered newest cs.AI/cs.RO/q-bio preprints — disabled by default in favor of curated HF Daily Papers",
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -188,6 +249,7 @@ export const nsfAwardsCollector: Collector = {
 };
 
 export const pillar11Collectors: Collector[] = [
+  hfDailyPapersCollector,
   openAlexPapersCollector,
   arxivPreprintsCollector,
   nihReporterCollector,

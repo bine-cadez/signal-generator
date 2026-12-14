@@ -5,27 +5,29 @@ import type { Collector } from "./types.js";
 
 /**
  * Optional high-ROI micro-budget power-ups ($0 free tiers or ~$1-$5 pay-as-you-go — NO $30-$50/mo subscriptions).
- * Every collector here automatically stays skipped unless you add its env var in `.env`.
+ * Every collector here automatically stays skipped unless you add its env var in `.env` or `wrangler secret put`.
  */
 
 export const serperPainDorksCollector: Collector = {
   descriptor: {
     id: "serper_pain_dorks",
-    name: "Serper.dev Google Pain-Dorks (Canny, Reddit, Switching)",
+    name: "Serper.dev Google Pain & Review Dorks (G2, Canny, Shopify, Reddit)",
     pillar: "1_direct_pain",
     costTier: "micro_payg",
     requiredEnv: ["SERPER_API_KEY"],
-    estimatedCostNote: "2,500 FREE starter queries, then ~$1 per 1,000 searches (no monthly sub)",
-    description: "Runs high-intent Google dorks across Canny feature boards, Reddit, and 'alternative to' / 'manual spreadsheet' pain threads",
+    estimatedCostNote: "2,500 FREE starter queries (~5 months free!), then ~$1 per 1,000 searches",
+    description:
+      "Runs high-intent Google dorks across G2/Capterra cons, Shopify 1–2★ reviews, Canny feature boards, and Reddit manual-spreadsheet complaints",
     enabledByDefault: true,
   },
   isConfigured: (cfg) => Boolean(cfg.serperApiKey),
   async collect({ config, maxItems }) {
     const dorks = [
-      'site:canny.io "votes" OR "planned" OR "under review"',
-      'site:reddit.com "wish there was a tool" OR "doing this manually in excel"',
-      '"switched away from" OR "pricing is insane" software OR service',
-      '"looking for an alternative to" small business OR ecommerce OR healthcare',
+      'site:g2.com "what do you dislike" ("too expensive" OR "missing" OR "manual" OR "nightmare")',
+      'site:capterra.com "cons" ("pricing" OR "broken" OR "alternative" OR "support")',
+      'site:apps.shopify.com ("1 star" OR "2 stars") ("stopped working" OR "overpriced" OR "support")',
+      'site:canny.io ("votes" OR "under review") ("export" OR "sync" OR "automation" OR "alert")',
+      'site:reddit.com ("doing this manually in excel" OR "spreadsheet nightmare" OR "switched away from")',
     ];
     const items: RawItemInput[] = [];
     const seen = new Set<string>();
@@ -40,7 +42,7 @@ export const serperPainDorksCollector: Collector = {
             "X-API-KEY": config.serperApiKey!,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ q, num: 8, tbs: "qdr:m" }),
+          body: JSON.stringify({ q, num: 6, tbs: "qdr:m" }),
         });
 
         for (const r of res.organic ?? []) {
@@ -54,7 +56,7 @@ export const serperPainDorksCollector: Collector = {
             title: `[SERP Pain] ${r.title}`,
             body: `${r.snippet || r.title} (Matched dork: ${q})`,
             url: r.link,
-            engagementScore: 26,
+            engagementScore: 30,
             metadata: { query: q, date: r.date },
           });
         }
@@ -62,6 +64,87 @@ export const serperPainDorksCollector: Collector = {
         // Ignore single dork error
       }
     });
+
+    return items.slice(0, maxItems);
+  },
+};
+
+export const apifyB2bReviewsCollector: Collector = {
+  descriptor: {
+    id: "apify_b2b_reviews",
+    name: "Apify B2B Marketplace Reviews ($5/mo Free Credit Tier)",
+    pillar: "2_review_mining",
+    costTier: "micro_payg",
+    requiredEnv: ["APIFY_TOKEN"],
+    estimatedCostNote: "$0/mo Free Tier includes $5/mo platform credits (enough for weekly G2/Trustpilot/Shopify deltas)",
+    description: "Pulls structured 1–3 star B2B SaaS & marketplace reviews from your Apify dataset/actor runs when APIFY_TOKEN is set",
+    enabledByDefault: true,
+  },
+  isConfigured: (cfg) => Boolean(cfg.apifyToken),
+  async collect({ config, maxItems }) {
+    // Pull latest items from the user's most recent completed Apify dataset (works cleanly with any G2/Shopify/Chrome/Trustpilot Actor)
+    const runs = await fetchJson<{
+      data?: {
+        items?: Array<{
+          id: string;
+          status?: string;
+          defaultDatasetId?: string;
+          actId?: string;
+        }>;
+      };
+    }>(`https://api.apify.com/v2/actor-runs?status=SUCCEEDED&desc=true&limit=3`, {
+      headers: { Authorization: `Bearer ${config.apifyToken!}` },
+      timeoutMs: 12_000,
+    });
+
+    const items: RawItemInput[] = [];
+    const seen = new Set<string>();
+
+    for (const run of (runs.data?.items ?? []).slice(0, 2)) {
+      if (!run.defaultDatasetId) continue;
+      try {
+        const rows = await fetchJson<Array<Record<string, unknown>>>(
+          `https://api.apify.com/v2/datasets/${encodeURIComponent(run.defaultDatasetId)}/items?limit=${Math.min(maxItems, 25)}&clean=true`,
+          {
+            headers: { Authorization: `Bearer ${config.apifyToken!}` },
+            timeoutMs: 12_000,
+          },
+        );
+        for (let idx = 0; idx < rows.length; idx++) {
+          const r = rows[idx];
+          const ratingRaw = r.rating ?? r.stars ?? r.score;
+          const rating = typeof ratingRaw === "number" ? ratingRaw : Number(ratingRaw);
+          if (Number.isFinite(rating) && rating > 3) continue;
+
+          const text = String(r.cons || r.dislike || r.text || r.review || r.body || r.content || "").trim();
+          const title = String(r.title || r.headline || r.productName || r.appName || "").trim();
+          const appName = String(r.productName || r.appName || r.company || r.software || "SaaS Incumbent").trim();
+          const url = String(r.url || r.reviewUrl || r.link || "https://console.apify.com");
+          if (text.length < 50) continue;
+
+          const extId = String(r.id || `${run.defaultDatasetId}:${idx}`);
+          if (seen.has(extId)) continue;
+          seen.add(extId);
+
+          items.push({
+            source: "apify_b2b_reviews",
+            externalId: extId,
+            pillar: "2_review_mining",
+            defaultVectors: ["pain_friction", "willingness_to_pay"],
+            title: `[B2B Review${Number.isFinite(rating) ? ` ${rating}★` : ""} | ${truncate(appName, 40)}] ${truncate(title || text, 85)}`,
+            body: truncate(`${appName} review: ${text}`, 2200),
+            url,
+            author: r.author ? String(r.author) : undefined,
+            publishedAt: r.date || r.publishedAt ? String(r.date || r.publishedAt) : undefined,
+            engagementScore: 34,
+            industryHint: "SMB & B2B Operations",
+            metadata: { appName, rating: Number.isFinite(rating) ? rating : undefined, datasetId: run.defaultDatasetId },
+          });
+        }
+      } catch {
+        // Ignore single dataset error
+      }
+    }
 
     return items.slice(0, maxItems);
   },
@@ -239,6 +322,7 @@ export const youtubeCommentsCollector: Collector = {
 
 export const powerupCollectors: Collector[] = [
   serperPainDorksCollector,
+  apifyB2bReviewsCollector,
   twitterApiIoCollector,
   exaSemanticCollector,
   youtubeCommentsCollector,
