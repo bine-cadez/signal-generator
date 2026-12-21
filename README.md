@@ -63,7 +63,7 @@ Copy `.env.example` to `.env` and enable only what you want:
 ### Optional $0 Free-Tier / Pay-As-You-Go Power-Ups
 - `SERPER_API_KEY` — 2,500 free Google queries, then ~$1/1,000 (G2/Capterra/Shopify/Canny/Reddit pain-dorks + live SERP saturation check)
 - `APIFY_TOKEN` — $5/mo free platform credit (`apify_b2b_reviews` pulls G2/Capterra/Trustpilot 1–3★ B2B reviews within the free tier)
-- `TWITTERAPI_IO_KEY` — ~$0.15 per 1,000 tweets (33× cheaper than X official API)
+- `SORSA_API_KEY` — optional X search via Sorsa. Use a new Sorsa key. Each search can incur a charge.
 - `EXA_API_KEY` — ~2,500 free Lite semantic searches/month
 
 ---
