@@ -48,7 +48,7 @@ export interface AppConfig {
   youtubeApiKey?: string;
   // Optional ultra-cheap ($0 free tiers or $1-$5 PAYG, NO $30-50 subs) power-ups
   serperApiKey?: string;
-  twitterApiIoKey?: string;
+  sorsaApiKey?: string;
   exaApiKey?: string;
   jinaApiKey?: string;
   apifyToken?: string;
@@ -197,7 +197,7 @@ export function loadConfig(env: EnvRecord = getDefaultEnv()): AppConfig {
     fredApiKey: envStr(env, "FRED_API_KEY"),
     youtubeApiKey: envStr(env, "YOUTUBE_API_KEY"),
     serperApiKey: envStr(env, "SERPER_API_KEY"),
-    twitterApiIoKey: envStr(env, "TWITTERAPI_IO_KEY"),
+    sorsaApiKey: envStr(env, "SORSA_API_KEY"),
     exaApiKey: envStr(env, "EXA_API_KEY"),
     jinaApiKey: envStr(env, "JINA_API_KEY"),
     apifyToken: envStr(env, "APIFY_TOKEN"),

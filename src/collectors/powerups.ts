@@ -153,31 +153,32 @@ export const apifyB2bReviewsCollector: Collector = {
 export const twitterApiIoCollector: Collector = {
   descriptor: {
     id: "twitterapi_io_pain",
-    name: "X / Twitter Pain Stream (twitterapi.io)",
+    name: "X / Twitter Pain Stream (Sorsa)",
     pillar: "1_direct_pain",
     costTier: "micro_payg",
-    requiredEnv: ["TWITTERAPI_IO_KEY"],
-    estimatedCostNote: "~$0.15 per 1,000 tweets PAYG (33x cheaper than official X API, no monthly sub)",
+    requiredEnv: ["SORSA_API_KEY"],
+    estimatedCostNote: "One Sorsa search page per run, subject to your plan",
     description: "Queries live X/Twitter posts for tool wishes, pricing rage, and broken workflow complaints",
     enabledByDefault: true,
   },
-  isConfigured: (cfg) => Boolean(cfg.twitterApiIoKey),
+  isConfigured: (cfg) => Boolean(cfg.sorsaApiKey),
   async collect({ config, maxItems }) {
     const query = '("wish there was a tool" OR "is there an app that" OR "switched away from" OR "hate how") -is:retweet lang:en';
-    const url = `https://api.twitterapi.io/twitter/tweet/advanced_search?query=${encodeURIComponent(query)}&queryType=Top`;
+    const url = "https://api.sorsa.io/v3/search-tweets";
     const res = await fetchJson<{
       tweets?: Array<{
         id: string;
-        text: string;
-        url?: string;
-        author?: { userName?: string };
-        likeCount?: number;
-        replyCount?: number;
-        retweetCount?: number;
-        createdAt?: string;
+        full_text: string;
+        user?: { username?: string };
+        likes_count?: number;
+        reply_count?: number;
+        retweet_count?: number;
+        created_at?: string;
       }>;
     }>(url, {
-      headers: { "X-API-Key": config.twitterApiIoKey! },
+      method: "POST",
+      headers: { ApiKey: config.sorsaApiKey!, "Content-Type": "application/json" },
+      body: JSON.stringify({ query, order: "popular" }),
     });
 
     return (res.tweets ?? []).slice(0, maxItems).map((t) => ({
@@ -185,12 +186,12 @@ export const twitterApiIoCollector: Collector = {
       externalId: t.id,
       pillar: "1_direct_pain" as const,
       defaultVectors: ["pain_friction" as const],
-      title: `[X/Twitter] ${truncate(t.text.replace(/\s+/g, " "), 115)}`,
-      body: t.text,
-      url: t.url || `https://x.com/i/status/${t.id}`,
-      author: t.author?.userName,
-      publishedAt: t.createdAt,
-      engagementScore: (t.likeCount ?? 0) + (t.replyCount ?? 0) * 3 + (t.retweetCount ?? 0) * 2,
+      title: `[X/Twitter] ${truncate(t.full_text.replace(/\s+/g, " "), 115)}`,
+      body: t.full_text,
+      url: `https://x.com/i/status/${t.id}`,
+      author: t.user?.username,
+      publishedAt: t.created_at,
+      engagementScore: (t.likes_count ?? 0) + (t.reply_count ?? 0) * 3 + (t.retweet_count ?? 0) * 2,
     }));
   },
 };
