@@ -1,7 +1,10 @@
-import type { RawItemInput, SignalVector } from "../types.js";
+import type { RawItemInput } from "../types.js";
 import { fetchJson, mapWithConcurrency } from "../utils/http.js";
 import { checkPublicHttpUrl } from "../utils/net.js";
 import { stripHtml, truncate } from "../utils/text.js";
+import { discourse, isVendorPost, postText, topicTags, type DiscourseTopic } from "./discourse.js";
+import { ideaBoardsCollector } from "./idea-boards.js";
+import { platformAnchor, platformProducts } from "./platforms.js";
 import type { Collector } from "./types.js";
 
 const PAIN_REGEX =
@@ -13,126 +16,77 @@ const SELF_PROMO_REGEX =
 const DEV_PAIN_REGEX =
   /\b(migrat\w*|why we left|switched from|alternative|broken|cost|bill|outage|post[- ]?mortem|workaround|self[- ]hosted|nightmare|pain|bottleneck|pricing|slow|fail\w*|bug|friction|replace|deprecated|sunset)\b/i;
 
+/** Phrases people use when they name a price, describe manual work or look for a tool. Algolia has no OR. */
+const HN_COMMENT_PHRASES = [
+  '"i would pay for"',
+  '"i\'d pay for"',
+  '"we were paying"',
+  '"we pay" "per month"',
+  '"doing this manually"',
+  '"do this manually"',
+  '"looking for a tool"',
+  '"in a spreadsheet"',
+];
+
 export const hnAlgoliaCollector: Collector = {
   descriptor: {
     id: "hn_algolia",
-    name: "Hacker News Pain Stories & Comments (Algolia)",
+    name: "Hacker News: comments about paying, manual work and missing tools",
     pillar: "1_direct_pain",
     costTier: "free_no_key",
-    estimatedCostNote: "$0 — unauthenticated Algolia REST API (engagement-filtered stories + B2B comments)",
-    description:
-      "Engaged Ask HN pain threads, switching discussions, and high-intent HN comments citing real spend & manual workarounds",
+    estimatedCostNote: "$0, public Algolia API",
+    description: "Comments of the last 90 days in which people name what they pay, describe manual work or look for a tool",
     enabledByDefault: true,
   },
   isConfigured: () => true,
-  async collect({ config, maxItems }) {
-    const storyQueries = [
-      { q: "alternative to", tags: "story", minPoints: 5, minComments: 3 },
-      { q: "wish there was", tags: "ask_hn", minPoints: 4, minComments: 3 },
-      { q: "pricing", tags: "story", minPoints: 10, minComments: 5 },
-      { q: "Ask HN: What tools", tags: "ask_hn", minPoints: 5, minComments: 4 },
-    ];
-    const commentQueries = [
-      { q: '"we pay" OR "paying too much"' },
-      { q: '"switched away from" OR "migrated off"' },
-      { q: '"doing this manually" OR "spreadsheet nightmare"' },
-    ];
-
-    const perStoryQuery = Math.max(3, Math.ceil((maxItems * 0.55) / storyQueries.length));
-    const perCommentQuery = Math.max(3, Math.ceil((maxItems * 0.45) / commentQueries.length));
-    const items: RawItemInput[] = [];
-    const seen = new Set<string>();
-
-    // 1. Engagement-filtered HN stories
-    await mapWithConcurrency(storyQueries, 2, async ({ q, tags, minPoints, minComments }) => {
+  async collect({ config, maxItems, reportIssue }) {
+    interface Hit {
+      objectID: string;
+      story_title?: string;
+      comment_text?: string;
+      author?: string;
+      created_at?: string;
+    }
+    const since = Math.floor((Date.now() - 90 * 86_400_000) / 1000);
+    const search = async (query: string, limit: number) => {
       try {
-        const filters = `points>=${minPoints},num_comments>=${minComments}`;
-        const url = `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(q)}&tags=${tags}&numericFilters=${encodeURIComponent(filters)}&hitsPerPage=${perStoryQuery}`;
-        const data = await fetchJson<{
-          hits: Array<{
-            objectID: string;
-            title?: string;
-            story_text?: string;
-            url?: string;
-            author?: string;
-            points?: number;
-            num_comments?: number;
-            created_at?: string;
-          }>;
-        }>(url, { userAgent: config.userAgent });
+        const params = new URLSearchParams({
+          query,
+          tags: "comment",
+          advancedSyntax: "true",
+          numericFilters: `created_at_i>${since}`,
+          hitsPerPage: String(limit),
+        });
+        const url = `https://hn.algolia.com/api/v1/search_by_date?${params}`;
+        return (await fetchJson<{ hits?: Hit[] }>(url, { userAgent: config.userAgent })).hits ?? [];
+      } catch (error) {
+        reportIssue(error);
+        return [];
+      }
+    };
 
-        for (const hit of data.hits ?? []) {
-          if (!hit.title || seen.has(hit.objectID)) continue;
-          seen.add(hit.objectID);
-          const isShowHn = /^\s*show hn:/i.test(hit.title);
-          const vectors: SignalVector[] = isShowHn ? ["market_saturation"] : ["pain_friction", "timing_trigger"];
-          items.push({
-            source: "hn_algolia",
-            externalId: hit.objectID,
-            pillar: "1_direct_pain",
-            defaultVectors: vectors,
-            title: hit.title,
-            body: stripHtml(hit.story_text || hit.title),
-            url: `https://news.ycombinator.com/item?id=${hit.objectID}`,
-            author: hit.author,
-            publishedAt: hit.created_at,
-            engagementScore: (hit.points ?? 0) + (hit.num_comments ?? 0) * 1.5,
-            metadata: { externalUrl: hit.url, points: hit.points, numComments: hit.num_comments, query: q, kind: isShowHn ? "show_hn" : "story" },
-          });
-        }
-      } catch {
-        // Ignore single sub-query error
+    const items = new Map<string, RawItemInput>();
+    const perPhrase = Math.max(4, Math.ceil(maxItems / HN_COMMENT_PHRASES.length) * 2);
+    await mapWithConcurrency(HN_COMMENT_PHRASES, 3, async (phrase) => {
+      for (const hit of await search(phrase, perPhrase)) {
+        const text = stripHtml(hit.comment_text || "");
+        if (text.length < 90) continue;
+        items.set(`c:${hit.objectID}`, {
+          source: "hn_algolia",
+          externalId: `c:${hit.objectID}`,
+          pillar: "1_direct_pain",
+          defaultVectors: ["pain_friction"],
+          title: `[HN comment | ${truncate(hit.story_title ?? "Hacker News", 90)}]`,
+          body: truncate(text, 2500),
+          url: `https://news.ycombinator.com/item?id=${hit.objectID}`,
+          author: hit.author,
+          publishedAt: hit.created_at,
+          engagementScore: 20,
+          metadata: { query: phrase },
+        });
       }
     });
-
-    // 2. High-intent HN comments (real spend & switching receipts!)
-    const sinceSec = Math.floor((Date.now() - 45 * 86400_000) / 1000);
-    await mapWithConcurrency(commentQueries, 2, async ({ q }) => {
-      try {
-        const filters = `created_at_i>${sinceSec}`;
-        const url = `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(q)}&tags=comment&numericFilters=${encodeURIComponent(filters)}&hitsPerPage=${perCommentQuery * 2}`;
-        const data = await fetchJson<{
-          hits: Array<{
-            objectID: string;
-            story_title?: string;
-            comment_text?: string;
-            author?: string;
-            created_at?: string;
-            story_id?: number;
-          }>;
-        }>(url, { userAgent: config.userAgent });
-
-        let kept = 0;
-        for (const hit of data.hits ?? []) {
-          if (kept >= perCommentQuery) break;
-          if (seen.has(`c:${hit.objectID}`)) continue;
-          const text = stripHtml(hit.comment_text || "");
-          if (text.length < 90 || !PAIN_REGEX.test(text)) continue;
-          seen.add(`c:${hit.objectID}`);
-          kept++;
-          const storyPrefix = hit.story_title ? `[HN Comment | ${truncate(hit.story_title, 55)}] ` : "[HN Comment] ";
-          items.push({
-            source: "hn_algolia",
-            externalId: `c:${hit.objectID}`,
-            pillar: "1_direct_pain",
-            defaultVectors: /\$|\bpay(ing)?\b|\bbudget\b|\binvoice\b/i.test(text)
-              ? ["pain_friction", "willingness_to_pay"]
-              : ["pain_friction"],
-            title: `${storyPrefix}${truncate(text, 90)}`,
-            body: truncate(text, 2500),
-            url: `https://news.ycombinator.com/item?id=${hit.objectID}`,
-            author: hit.author,
-            publishedAt: hit.created_at,
-            engagementScore: 26,
-            metadata: { storyTitle: hit.story_title, storyId: hit.story_id, query: q, kind: "comment" },
-          });
-        }
-      } catch {
-        // Ignore single comment query failure
-      }
-    });
-
-    return items.sort((a, b) => (b.engagementScore ?? 0) - (a.engagementScore ?? 0)).slice(0, maxItems);
+    return [...items.values()].slice(0, maxItems * 2);
   },
 };
 
@@ -148,7 +102,7 @@ export const redditArcticShiftCollector: Collector = {
     enabledByDefault: true,
   },
   isConfigured: () => true,
-  async collect({ config, repo, maxItems }) {
+  async collect({ config, repo, maxItems, reportIssue }) {
     const customSubs = (await repo.listWatchTargets("subreddit")).map((t) => t.target);
     const subreddits = [...new Set([...config.subreddits, ...customSubs])].slice(0, 14);
     const perSub = Math.max(2, Math.ceil(maxItems / subreddits.length) + 1);
@@ -207,8 +161,8 @@ export const redditArcticShiftCollector: Collector = {
             metadata: { subreddit: p.subreddit, score: p.score, numComments: p.num_comments },
           });
         }
-      } catch {
-        // Resilient per-subreddit fetch
+      } catch (error) {
+        reportIssue(error);
       }
     });
 
@@ -256,8 +210,8 @@ export const redditArcticShiftCollector: Collector = {
             metadata: { subreddit: p.subreddit, query, score: p.score, numComments: p.num_comments },
           });
         }
-      } catch {
-        // Ignore single targeted query error
+      } catch (error) {
+        reportIssue(error);
       }
     });
 
@@ -273,11 +227,11 @@ export const blueskyPainSearchCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — official public Bluesky AppView searchPosts API (no key, Workers-native)",
     description:
-      "Runs Sales Safari pain & switching queries on Bluesky's public search API to surface engaged complaints and software wishes",
-    enabledByDefault: true,
+      "Off by default: mostly jokes and consumer wishes. Runs Sales Safari pain & switching queries on Bluesky's public search API to surface engaged complaints and software wishes",
+    enabledByDefault: false,
   },
   isConfigured: () => true,
-  async collect({ config, maxItems }) {
+  async collect({ config, maxItems, reportIssue }) {
     const queries = [
       '"alternative to" software',
       '"wish there was" tool',
@@ -325,8 +279,8 @@ export const blueskyPainSearchCollector: Collector = {
             metadata: { query: q, likes: p.likeCount, replies: p.replyCount, reposts: p.repostCount },
           });
         }
-      } catch {
-        // Ignore single query failure
+      } catch (error) {
+        reportIssue(error);
       }
     });
 
@@ -438,150 +392,152 @@ export const blueskyJetstreamCollector: Collector = {
 export const stackExchangeCollector: Collector = {
   descriptor: {
     id: "stackexchange",
-    name: "Stack Exchange Multi-Domain Q&A",
+    name: "Stack Exchange: software requests and admin problems",
     pillar: "1_direct_pain",
     costTier: "free_no_key",
-    estimatedCostNote: "$0 — official Stack Exchange REST API v2.3",
-    description: "High-vote recurring problems across code, cloud ops, personal finance, law, GIS & trades/DIY",
+    estimatedCostNote: "$0, official Stack Exchange API v2.3 (about 300 requests a day without a key)",
+    description: "Top questions of the last 60 days with their full text: people asking for software, and admins of Salesforce and Magento",
     enabledByDefault: true,
   },
   isConfigured: () => true,
-  async collect({ config, maxItems }) {
-    const perSite = Math.max(3, Math.ceil(maxItems / config.stackExchangeSites.length));
+  async collect({ config, maxItems, reportIssue }) {
+    const perSite = Math.max(5, Math.ceil(maxItems / Math.max(1, config.stackExchangeSites.length)));
     const items: RawItemInput[] = [];
-    const fromDate = Math.floor((Date.now() - 30 * 86400_000) / 1000);
+    const fromDate = Math.floor((Date.now() - 60 * 86_400_000) / 1000);
 
     await mapWithConcurrency(config.stackExchangeSites, 2, async ({ site, industry }) => {
       try {
-        // Sort by votes over the last 30 days so recurring real pain rises above one-off homework questions
-        const url = `https://api.stackexchange.com/2.3/questions?order=desc&sort=votes&fromdate=${fromDate}&site=${site}&pagesize=${perSite}&filter=default`;
+        const url = `https://api.stackexchange.com/2.3/questions?order=desc&sort=votes&fromdate=${fromDate}&site=${site}&pagesize=${perSite}&filter=withbody`;
         const data = await fetchJson<{
           items?: Array<{
             question_id: number;
             title: string;
+            body?: string;
             link: string;
             tags?: string[];
             score?: number;
             view_count?: number;
-            answer_count?: number;
-            is_answered?: boolean;
             creation_date?: number;
             owner?: { display_name?: string };
           }>;
         }>(url, { userAgent: config.userAgent });
 
         for (const q of data.items ?? []) {
-          if ((q.score ?? 0) < 2 && (q.view_count ?? 0) < 100) continue;
+          if ((q.score ?? 0) < 0) continue;
           items.push({
             source: "stackexchange",
             externalId: `${site}:${q.question_id}`,
             pillar: "1_direct_pain",
             defaultVectors: ["pain_friction"],
             title: `[SE/${site}] ${stripHtml(q.title)}`,
-            body: `Tags: ${(q.tags ?? []).join(", ")}. Score: ${q.score ?? 0}, Answers: ${q.answer_count ?? 0}, Answered: ${Boolean(q.is_answered)}, Views: ${q.view_count ?? 0}. Question: ${stripHtml(q.title)}`,
+            body: truncate(stripHtml(q.body || q.title), 2500),
             url: q.link,
             author: q.owner?.display_name,
             publishedAt: q.creation_date ? new Date(q.creation_date * 1000).toISOString() : undefined,
             engagementScore: (q.score ?? 0) * 5 + Math.log10(Math.max(10, q.view_count ?? 10)) * 4,
             industryHint: industry,
-            metadata: { site, tags: q.tags, isAnswered: q.is_answered, views: q.view_count, score: q.score },
+            metadata: { site, tags: q.tags, views: q.view_count, score: q.score },
           });
         }
-      } catch {
-        // Resilient per-site fetch
+      } catch (error) {
+        reportIssue(error);
       }
     });
 
-    return items.slice(0, maxItems);
+    return items;
   },
 };
 
 const DISCOURSE_IGNORE_TITLE =
   /\b(birthday|anniversary|welcome to|introduce yourself|showcase|looking for \d+ people to test|free unit|joins works with|release notes|newsletter|monthly roundup)\b/i;
 
+/** Replies from other people with the same problem. Each one is another voice. */
+const SAME_PROBLEM =
+  /\b(?:same (?:here|issue|problem|thing|boat|error|question)|me too|us too|\+1|(?:i'm|we're|i am|we are) also|also (?:having|seeing|facing|experiencing|need(?:ing)?|looking for)|having th(?:is|e same))\b/i;
+const REPLIES_PER_TOPIC = 3;
+
 export const discourseForumsCollector: Collector = {
   descriptor: {
     id: "discourse_forums",
-    name: "Discourse Product & Ecosystem Pain Forums (.json)",
+    name: "Forums of paid business products (Discourse)",
     pillar: "1_direct_pain",
     costTier: "free_no_key",
-    estimatedCostNote: "$0 — native Discourse /search.json & /top.json endpoints (excludes showcases)",
+    estimatedCostNote: "$0, public Discourse JSON",
     description:
-      "Unresolved bugs, workflow breakages, and feature gaps across high-WTP ecosystems (n8n, Retool, Bubble, Obsidian, Home Assistant, custom)",
+      "Full first posts of this month's top problem threads (Shopify, QuickFile, Make, n8n, Asana, Bubble, Glide, Coda, Retool, Auth0, Ghost and your own), plus replies from others with the same problem",
     enabledByDefault: true,
   },
   isConfigured: () => true,
-  async collect({ config, repo, maxItems }) {
-    const customForums = (await repo.listWatchTargets("discourse_forum"))
+  async collect({ config, repo, maxItems, reportIssue, saveProducts }) {
+    const customForums: typeof config.discourseForums = (await repo.listWatchTargets("discourse_forum"))
       // Defense in depth against SSRF: only public http(s) forums are ever fetched
       .filter((t) => checkPublicHttpUrl(t.target).ok)
-      .map((t) => ({
-        name: t.label,
-        baseUrl: t.target.replace(/\/+$/, ""),
-        industry: "Custom Watched Community",
-      }));
+      .map((t) => ({ name: t.label, baseUrl: t.target.replace(/\/+$/, ""), industry: "Custom Watched Community" }));
     const forums = [...config.discourseForums, ...customForums];
-    const perForum = Math.max(4, Math.ceil(maxItems / forums.length));
+    const topicsPerForum = Math.max(4, Math.ceil(maxItems / forums.length));
     const items: RawItemInput[] = [];
 
-    await mapWithConcurrency(forums, 3, async (forum) => {
+    await saveProducts(platformProducts(forums.flatMap((f) => f.product ?? [])));
+    await mapWithConcurrency(forums, 4, async (forum) => {
+      const site = discourse(forum.baseUrl, config.userAgent);
+      let topics: DiscourseTopic[] = [];
       try {
-        const data = await fetchJson<{
-          topic_list?: {
-            topics?: Array<{
-              id: number;
-              title: string;
-              slug: string;
-              excerpt?: string;
-              posts_count?: number;
-              views?: number;
-              like_count?: number;
-              created_at?: string;
-              tags?: string[];
-              pinned?: boolean;
-            }>;
-          };
-        }>(`${forum.baseUrl}/top.json?period=monthly`, { userAgent: config.userAgent, publicOnly: true });
+        topics = (await site.topics("/top.json?period=monthly")).filter(isProblemTopic).slice(0, topicsPerForum);
+      } catch (error) {
+        reportIssue(error);
+      }
 
-        const topics = (data.topic_list?.topics ?? []).filter((t) => {
-          if (t.pinned) return false;
-          if (DISCOURSE_IGNORE_TITLE.test(t.title)) return false;
-          const tags = (t.tags ?? []).join(" ").toLowerCase();
-          if (/\b(showcase|announcement|meta|community-event|solved)\b/.test(tags)) return false;
-          const text = `${t.title} ${stripHtml(t.excerpt || "")}`;
-          // Keep topics that look like real questions, pain, bugs, or feature requests
-          return (
-            /\?/.test(t.title) ||
-            PAIN_REGEX.test(text) ||
-            /\b(fail\w*|error|break\w*|bug|feature|request|sync|export|import|limit|missing|pricing|slow|workaround|silent|webhook|auth|billing)\b/i.test(
-              text,
-            )
-          );
-        });
-
-        for (const t of topics.slice(0, perForum)) {
-          items.push({
-            source: "discourse_forums",
-            externalId: `${forum.baseUrl}:${t.id}`,
-            pillar: "1_direct_pain",
-            defaultVectors: ["pain_friction"],
-            title: `[${forum.name}] ${t.title}`,
-            body: stripHtml(t.excerpt || t.title) + (t.tags?.length ? ` | Tags: ${t.tags.join(", ")}` : ""),
-            url: `${forum.baseUrl}/t/${t.slug}/${t.id}`,
-            publishedAt: t.created_at,
-            engagementScore: (t.like_count ?? 0) * 3 + (t.posts_count ?? 0) * 2 + Math.log10(Math.max(10, t.views ?? 10)),
-            industryHint: forum.industry,
-            metadata: { forum: forum.name, postsCount: t.posts_count, views: t.views, likes: t.like_count },
-          });
+      for (const topic of topics) {
+        try {
+          const [first, ...replies] = await site.posts(`/t/${topic.id}.json`);
+          if (!first) continue;
+          const echoes = replies
+            .filter((r) => r.username !== first.username && !isVendorPost(r) && postText(r).length >= 40 && SAME_PROBLEM.test(postText(r)))
+            .slice(0, REPLIES_PER_TOPIC);
+          for (const post of [first, ...echoes]) {
+            items.push({
+              source: "discourse_forums",
+              externalId: `${forum.baseUrl}:${topic.id}${post === first ? "" : `:${post.post_number}`}`,
+              pillar: "1_direct_pain",
+              defaultVectors: ["pain_friction"],
+              title: `[${forum.name}${post === first ? "" : " reply"}] ${topic.title}`,
+              body: truncate(postText(post) || topic.title, 2500),
+              url: `${forum.baseUrl}/t/${topic.slug}/${topic.id}${post === first ? "" : `/${post.post_number}`}`,
+              author: post.username,
+              publishedAt: post.created_at,
+              engagementScore: (topic.like_count ?? 0) * 3 + (topic.posts_count ?? 0) * 2 + Math.log10(Math.max(10, topic.views ?? 10)),
+              industryHint: forum.industry,
+              metadata: {
+                forum: forum.name,
+                postsCount: topic.posts_count,
+                views: topic.views,
+                thread: `${new URL(forum.baseUrl).host}:${topic.id}`,
+                anchor: forum.product && platformAnchor(forum.product),
+                speaker: isVendorPost(post) ? "vendor" : post.primary_group_name === "merchant" ? "customer" : undefined,
+              },
+            });
+          }
+        } catch (error) {
+          reportIssue(error);
         }
-      } catch {
-        // Ignore single forum outage
       }
     });
 
-    return items.slice(0, maxItems);
+    return items;
   },
 };
+
+/** Topics that look like a question, a problem or a request. */
+function isProblemTopic(topic: DiscourseTopic): boolean {
+  const tags = topicTags(topic).join(" ");
+  if (topic.pinned || DISCOURSE_IGNORE_TITLE.test(topic.title) || SELF_PROMO_REGEX.test(topic.title)) return false;
+  if (/\b(showcase|announcements?|meta|community-event|solved)\b/i.test(tags)) return false;
+  return (
+    /\?/.test(topic.title) ||
+    PAIN_REGEX.test(topic.title) ||
+    /\b(fail\w*|error|break\w*|bug|feature|request|sync|export|import|limit|missing|pricing|slow|workaround|silent|webhook|auth|billing)\b/i.test(topic.title)
+  );
+}
 
 export const mastodonTrendsCollector: Collector = {
   descriptor: {
@@ -637,8 +593,8 @@ export const lobstersCollector: Collector = {
     pillar: "1_direct_pain",
     costTier: "free_no_key",
     estimatedCostNote: "$0 — public hottest.json feed (filtered to migrations, costs & post-mortems)",
-    description: "Senior-engineer infrastructure friction, migrations, cost shocks, and tooling critiques",
-    enabledByDefault: true,
+    description: "Off by default: links and articles for developers, rarely complaints from buyers. Senior-engineer infrastructure friction, migrations, cost shocks, and tooling critiques",
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -687,8 +643,8 @@ export const devtoCollector: Collector = {
     pillar: "1_direct_pain",
     costTier: "free_no_key",
     estimatedCostNote: "$0 — public Forem REST API (filtered to production pain & workarounds)",
-    description: "Production post-mortems, migration write-ups, and glue-code workarounds (filters out beginner tutorials)",
-    enabledByDefault: true,
+    description: "Off by default: articles by developers, rarely complaints from buyers. Production post-mortems, migration write-ups, and glue-code workarounds (filters out beginner tutorials)",
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -748,6 +704,7 @@ function subredditToIndustry(sub: string): string {
 }
 
 export const pillar1Collectors: Collector[] = [
+  ideaBoardsCollector,
   hnAlgoliaCollector,
   redditArcticShiftCollector,
   blueskyPainSearchCollector,

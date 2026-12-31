@@ -1,6 +1,6 @@
 import type { AppConfig } from "../config.js";
 import { fetchJson } from "../utils/http.js";
-import { budgetRemaining, LlmBudgetExceededError, type LlmCallBudget } from "./provider.js";
+import { chargeCall, chargeCost, type LlmCallBudget } from "./provider.js";
 
 export interface EmbeddingClient {
   readonly enabled: boolean;
@@ -52,11 +52,6 @@ export function createEmbeddingClient(
   }
 
   const budget = options.budget;
-  const chargeBudget = () => {
-    if (!budget) return;
-    if (budgetRemaining(budget) <= 0) throw new LlmBudgetExceededError(budget.max);
-    budget.used++;
-  };
 
   // 2. OpenRouter / OpenAI OpenAI-compatible embeddings endpoint
   if (
@@ -77,12 +72,15 @@ export function createEmbeddingClient(
       async embedTexts(texts: string[]): Promise<number[][]> {
         const out: number[][] = [];
         for (let i = 0; i < texts.length; i += EMBED_BATCH_SIZE) {
-          chargeBudget();
+          chargeCall(budget);
           const slice = texts.slice(i, i + EMBED_BATCH_SIZE);
-          const res = await fetchJson<{ data?: Array<{ index?: number; embedding?: number[] }> }>(url, {
+          const res = await fetchJson<{
+            data?: Array<{ index?: number; embedding?: number[] }>;
+            usage?: { cost?: number };
+          }>(url, {
             method: "POST",
             timeoutMs: 30_000,
-            retries: 1,
+            retries: 0, // Every request has to be counted
             headers: {
               "Content-Type": "application/json",
               Authorization: `Bearer ${apiKey}`,
@@ -94,6 +92,7 @@ export function createEmbeddingClient(
           if (rows.length !== slice.length || rows.some((r) => !Array.isArray(r.embedding))) {
             throw new Error(`Invalid embeddings response from ${config.llmProvider}/${model}`);
           }
+          await chargeCost(budget, res.usage?.cost ?? 0);
           out.push(...rows.map((r) => r.embedding!));
         }
         return out;
@@ -112,14 +111,14 @@ export function createEmbeddingClient(
       async embedTexts(texts: string[]): Promise<number[][]> {
         const out: number[][] = [];
         for (let i = 0; i < texts.length; i += EMBED_BATCH_SIZE) {
-          chargeBudget();
+          chargeCall(budget);
           const slice = texts.slice(i, i + EMBED_BATCH_SIZE);
           const res = await fetchJson<{ embeddings?: Array<{ values?: number[] }> }>(
             `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:batchEmbedContents`,
             {
               method: "POST",
               timeoutMs: 30_000,
-              retries: 1,
+              retries: 0,
               headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
               body: JSON.stringify({
                 requests: slice.map((text) => ({

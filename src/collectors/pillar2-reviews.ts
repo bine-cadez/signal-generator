@@ -1,6 +1,8 @@
+import { minUnhappyReviewers } from "../pipeline/evidence.js";
 import type { RawItemInput } from "../types.js";
 import { fetchJson, fetchText, mapWithConcurrency, parseXmlFeed } from "../utils/http.js";
 import { stripHtml, truncate } from "../utils/text.js";
+import { stalestFirst } from "./rotate.js";
 import type { Collector } from "./types.js";
 
 export const wordpressPluginsCollector: Collector = {
@@ -14,7 +16,7 @@ export const wordpressPluginsCollector: Collector = {
     enabledByDefault: true,
   },
   isConfigured: () => true,
-  async collect({ config, maxItems }) {
+  async collect({ config, maxItems, reportIssue }) {
     const queries = ["invoice", "booking", "crm", "woocommerce", "shipping", "appointment"];
     const items: RawItemInput[] = [];
     const seen = new Set<string>();
@@ -55,7 +57,7 @@ export const wordpressPluginsCollector: Collector = {
             source: "wordpress_plugins",
             externalId: p.slug,
             pillar: "2_review_mining",
-            defaultVectors: ["pain_friction", "willingness_to_pay"],
+            defaultVectors: ["pain_friction"],
             title: `[WP Plugin ${stars}★ | ${installs.toLocaleString()} installs] ${stripHtml(p.name)}`,
             body: `${stripHtml(p.short_description || "")}. Active installs: ${installs.toLocaleString()}, Rating: ${stars}/5 (${p.num_ratings ?? 0} reviews), Support threads resolved: ${resolved}/${threads} (${Math.round(unresolvedRatio * 100)}% unresolved), Last updated: ${p.last_updated || "unknown"}. Category: ${search}.`,
             url: `https://wordpress.org/plugins/${p.slug}/`,
@@ -65,8 +67,8 @@ export const wordpressPluginsCollector: Collector = {
             metadata: { installs, rating, stars, threads, resolved, lastUpdated: p.last_updated, query: search, appName: stripHtml(p.name) },
           });
         }
-      } catch {
-        // Resilient per query
+      } catch (error) {
+        reportIssue(error);
       }
     });
 
@@ -74,28 +76,36 @@ export const wordpressPluginsCollector: Collector = {
   },
 };
 
+/** Business plugins. Those marked free earn from payments or from separately sold extensions. */
+const WORDPRESS_PLUGINS: Array<{ slug: string; name: string; industry: string; free?: true }> = [
+  { slug: "wpforms-lite", name: "WPForms", industry: "SMB & B2B Operations" },
+  { slug: "the-events-calendar", name: "The Events Calendar", industry: "Food, Hospitality & Local SMB" },
+  { slug: "woocommerce", name: "WooCommerce", industry: "E-Commerce & Retail", free: true },
+  { slug: "ameliabooking", name: "Amelia Booking", industry: "Food, Hospitality & Local SMB" },
+  { slug: "event-tickets", name: "Event Tickets", industry: "Food, Hospitality & Local SMB" },
+  { slug: "woocommerce-gateway-stripe", name: "WooCommerce Stripe", industry: "E-Commerce & Retail", free: true },
+  { slug: "bookly-responsive-appointment-booking-tool", name: "Bookly", industry: "Food, Hospitality & Local SMB" },
+  { slug: "mailpoet", name: "MailPoet", industry: "SMB & B2B Operations" },
+  { slug: "woocommerce-payments", name: "WooPayments", industry: "E-Commerce & Retail", free: true },
+  { slug: "booking", name: "Booking Calendar", industry: "Food, Hospitality & Local SMB" },
+  { slug: "fluent-crm", name: "FluentCRM", industry: "SMB & B2B Operations" },
+  { slug: "woocommerce-pdf-invoices-packing-slips", name: "WP PDF Invoices", industry: "Fintech, Tax & Accounting" },
+];
+
 export const wordpressSupportPainCollector: Collector = {
   descriptor: {
     id: "wordpress_support_pain",
-    name: "WordPress.org SMB Plugin 1–2★ Reviews & Support RSS",
+    name: "WordPress.org: 1★ reviews of business plugins",
     pillar: "2_review_mining",
     costTier: "free_no_key",
-    estimatedCostNote: "$0 — public WordPress.org plugin review & support RSS feeds",
-    description:
-      "Mines verbatim merchant complaints on high-install SMB plugins (WooCommerce, invoicing, bookings, forms, CRM, Stripe)",
+    estimatedCostNote: "$0, public WordPress.org review feeds",
+    description: "Newest 1★ reviews of business plugins, 6 plugins per run (booking, events, forms, invoicing, payments, CRM)",
     enabledByDefault: true,
   },
   isConfigured: () => true,
-  async collect({ config, maxItems }) {
-    const plugins = [
-      { slug: "woocommerce", name: "WooCommerce", industry: "E-Commerce & Retail" },
-      { slug: "woocommerce-pdf-invoices-packing-slips", name: "WP PDF Invoices", industry: "Fintech, Tax & Accounting" },
-      { slug: "bookly-responsive-appointment-booking-tool", name: "Bookly Booking", industry: "Food, Hospitality & Local SMB" },
-      { slug: "wpforms-lite", name: "WPForms", industry: "SMB & B2B Operations" },
-      { slug: "woocommerce-gateway-stripe", name: "WooCommerce Stripe", industry: "E-Commerce & Retail" },
-      { slug: "fluent-crm", name: "FluentCRM", industry: "SMB & B2B Operations" },
-    ];
-    const perPlugin = Math.max(3, Math.ceil(maxItems / plugins.length));
+  async collect({ config, repo, maxItems, reportIssue, saveProducts }) {
+    // WordPress.org answers 429 after about a dozen quick requests
+    const plugins = (await stalestFirst(repo, WORDPRESS_PLUGINS.map((p) => ({ ...p, anchor: `wporg:${p.slug}` })))).slice(0, 6);
     const items: RawItemInput[] = [];
 
     await mapWithConcurrency(plugins, 2, async (p) => {
@@ -104,50 +114,102 @@ export const wordpressSupportPainCollector: Collector = {
           userAgent: config.userAgent,
           timeoutMs: 10_000,
         });
-        const entries = parseXmlFeed(xml);
-        for (const e of entries.slice(0, perPlugin)) {
-          const cleanBody = stripHtml(e.summary || e.title);
-          if (cleanBody.length < 55) continue;
+        const facts = await fetchJson<{ rating?: number; ratings?: Record<string, number>; num_ratings?: number; active_installs?: number }>(
+          `https://api.wordpress.org/plugins/info/1.2/?action=plugin_information&request[slug]=${p.slug}&request[fields][sections]=0`,
+          { userAgent: config.userAgent },
+        );
+        await saveProducts([
+          {
+            anchor: p.anchor,
+            marketplace: "wordpress.org",
+            name: p.name,
+            url: `https://wordpress.org/plugins/${p.slug}/`,
+            priceFrom: null,
+            currency: null,
+            period: null,
+            pricing: p.free ? "free" : "freemium",
+            rating: facts.rating ? facts.rating / 20 : null,
+            reviewCount: facts.num_ratings ?? 0,
+            unhappyCount: [1, 2, 3].reduce((n, stars) => n + (facts.ratings?.[stars] ?? 0), 0),
+            installs: facts.active_installs ?? null,
+            observedOn: new Date().toISOString().slice(0, 10),
+          },
+        ]);
+        for (const e of parseXmlFeed(xml).slice(0, maxItems)) {
+          // The feed puts "Replies: 2 Rating: 1 star" in front of the review
+          const text = stripHtml(e.summary || e.title).replace(/^Replies: \d+\s*(?:Rating: \d stars?)?\s*/i, "");
+          if (text.length < 55) continue;
           items.push({
             source: "wordpress_support_pain",
             externalId: `${p.slug}:${e.id.slice(0, 120)}`,
             pillar: "2_review_mining",
-            defaultVectors: ["pain_friction", "willingness_to_pay"],
-            title: `[WP 1★ Review | ${p.name}] ${truncate(stripHtml(e.title), 95)}`,
-            body: truncate(cleanBody, 2200),
+            defaultVectors: ["pain_friction"],
+            title: `[WordPress 1★ | ${p.name}] ${truncate(stripHtml(e.title).replace(/^\[[^\]]*\]\s*/, ""), 95)}`,
+            body: truncate(text, 2400),
             url: e.link || `https://wordpress.org/support/plugin/${p.slug}/reviews/?filter=1`,
             author: e.author,
             publishedAt: e.publishedAt,
             engagementScore: 28,
             industryHint: p.industry,
-            metadata: { appName: p.name, slug: p.slug, rating: 1 },
+            metadata: { anchor: p.anchor, speaker: "customer", appName: p.name, rating: 1 },
           });
         }
-      } catch {
-        // Resilient per plugin feed
+      } catch (error) {
+        reportIssue(error);
       }
     });
 
-    return items.slice(0, maxItems);
+    return items;
   },
 };
+
+const APP_STORE_APPS_PER_RUN = 12;
 
 export const appleAppStoreReviewsCollector: Collector = {
   descriptor: {
     id: "apple_appstore_reviews",
-    name: "Apple App Store 1–3★ B2B/SMB Review Miner",
+    name: "App Store: 1–3★ reviews of paid business tools",
     pillar: "2_review_mining",
     costTier: "free_no_key",
-    estimatedCostNote: "$0 — official public iTunes RSS Customer Reviews JSON feed",
-    description:
-      "Pulls verbatim 1–3 star complaints on paid SMB/B2B incumbents (QuickBooks, Shopify, Square, Jobber, Housecall Pro, Notion, Jira, HubSpot)",
+    estimatedCostNote: "$0, public App Store review feed",
+    description: "Newest 1–3★ reviews of field service, booking, accounting, rental and e-commerce tools, up to 25 per app, 12 apps per run",
     enabledByDefault: true,
   },
   isConfigured: () => true,
-  async collect({ config, maxItems }) {
-    const apps = config.appStoreIds;
-    const perApp = Math.max(3, Math.ceil(maxItems / Math.max(1, apps.length)));
+  async collect({ config, repo, maxItems, reportIssue, saveProducts }) {
+    const candidates = config.appStoreIds.map((a) => ({ ...a, anchor: `appstore:${a.id}` }));
+    const apps = (await stalestFirst(repo, candidates)).slice(0, APP_STORE_APPS_PER_RUN);
     const items: RawItemInput[] = [];
+
+    try {
+      const facts = await fetchJson<{ results?: Array<{ trackId: number; averageUserRating?: number; userRatingCount?: number }> }>(
+        `https://itunes.apple.com/lookup?country=us&id=${apps.map((a) => a.id).join(",")}`,
+        { userAgent: config.userAgent },
+      );
+      const found = new Set((facts.results ?? []).map((r) => String(r.trackId)));
+      const unknown = apps.filter((a) => !found.has(a.id));
+      if (unknown.length > 0) reportIssue(new Error(`Not in the US App Store: ${unknown.map((a) => `${a.name} (${a.id})`).join(", ")}`));
+      await saveProducts(
+        (facts.results ?? []).map((r) => ({
+          anchor: `appstore:${r.trackId}`,
+          marketplace: "App Store",
+          name: apps.find((a) => a.id === String(r.trackId))?.name ?? String(r.trackId),
+          url: `https://apps.apple.com/us/app/id${r.trackId}`,
+          priceFrom: null,
+          currency: null,
+          period: null,
+          // The apps are free to download; the account behind them is what costs money
+          pricing: "unlisted" as const,
+          rating: r.averageUserRating ?? null,
+          reviewCount: r.userRatingCount ?? 0,
+          unhappyCount: minUnhappyReviewers(r.averageUserRating ?? null, r.userRatingCount ?? 0),
+          installs: null,
+          observedOn: new Date().toISOString().slice(0, 10),
+        })),
+      );
+    } catch (error) {
+      reportIssue(error);
+    }
 
     await mapWithConcurrency(apps, 3, async (app) => {
       try {
@@ -165,117 +227,31 @@ export const appleAppStoreReviewsCollector: Collector = {
           };
         }>(url, { userAgent: config.userAgent, timeoutMs: 10_000 });
 
-        const entries = Array.isArray(data.feed?.entry) ? data.feed!.entry! : [];
-        let kept = 0;
-        for (const e of entries) {
-          if (kept >= perApp) break;
-          const rating = Number(e["im:rating"]?.label ?? 5);
-          const body = (e.content?.label || "").trim();
-          const title = (e.title?.label || "").trim();
-          if (!Number.isFinite(rating) || rating > 3) continue;
-          if (body.length < 65) continue;
-
-          kept++;
-          const reviewId = e.id?.label || `${app.id}:${kept}:${title.slice(0, 24)}`;
+        const unhappy = (Array.isArray(data.feed?.entry) ? data.feed.entry : [])
+          .map((e) => ({ ...e, rating: Number(e["im:rating"]?.label ?? 5), text: (e.content?.label ?? "").trim() }))
+          .filter((e) => e.rating <= 3 && e.text.length >= 65);
+        for (const e of unhappy.slice(0, maxItems)) {
           items.push({
             source: "apple_appstore_reviews",
-            externalId: `ios-rev:${app.id}:${reviewId.slice(-60)}`,
+            externalId: `ios-rev:${app.id}:${(e.id?.label ?? e.text).slice(-60)}`,
             pillar: "2_review_mining",
-            defaultVectors: ["pain_friction", "willingness_to_pay"],
-            title: `[App Store ${rating}★ | ${app.name}] ${truncate(title || body, 90)}`,
-            body: truncate(`App: ${app.name} (${rating}/5 stars). Review: ${body}`, 2200),
-            url: `https://apps.apple.com/us/app/id${app.id}`,
+            defaultVectors: ["pain_friction"],
+            title: `[App Store ${e.rating}★ | ${app.name}] ${truncate((e.title?.label ?? "").trim(), 90)}`,
+            body: truncate(e.text, 2400),
+            url: `https://apps.apple.com/us/app/id${app.id}?see-all=reviews`,
             author: e.author?.name?.label,
             publishedAt: e.updated?.label,
-            engagementScore: (4 - rating) * 10 + Math.min(15, Math.floor(body.length / 40)),
+            engagementScore: (4 - e.rating) * 10 + Math.min(15, Math.floor(e.text.length / 40)),
             industryHint: app.category,
-            metadata: { appId: app.id, appName: app.name, rating, category: app.category },
+            metadata: { anchor: app.anchor, speaker: "customer", appName: app.name, rating: e.rating },
           });
         }
-      } catch {
-        // Resilient per app
+      } catch (error) {
+        reportIssue(error);
       }
     });
 
-    return items.sort((a, b) => (b.engagementScore ?? 0) - (a.engagementScore ?? 0)).slice(0, maxItems);
-  },
-};
-
-export const atlassianMarketplaceReviewsCollector: Collector = {
-  descriptor: {
-    id: "atlassian_marketplace_reviews",
-    name: "Atlassian Marketplace Low-Star Enterprise Reviews",
-    pillar: "2_review_mining",
-    costTier: "free_no_key",
-    estimatedCostNote: "$0 — official Atlassian Marketplace public REST JSON API",
-    description:
-      "Mines 1–3 star reviews on popular paid Jira & Confluence apps where teams already allocate software budgets",
-    enabledByDefault: true,
-  },
-  isConfigured: () => true,
-  async collect({ config, maxItems }) {
-    const items: RawItemInput[] = [];
-    try {
-      const catalog = await fetchJson<{
-        _embedded?: { addons?: Array<{ key?: string; name?: string; _links?: { alternate?: { href?: string } } }> };
-      }>("https://marketplace.atlassian.com/rest/2/addons?hosting=cloud&filter=popular&limit=8", {
-        userAgent: config.userAgent,
-        headers: { Accept: "application/json" },
-        timeoutMs: 10_000,
-      });
-
-      const products = (catalog._embedded?.addons ?? []).filter((p) => p.key).slice(0, 6);
-      await mapWithConcurrency(products, 2, async (prod) => {
-        const key = prod.key!;
-        const pname = prod.name || key;
-        try {
-          const revData = await fetchJson<{
-            _embedded?: {
-              reviews?: Array<{
-                id?: string;
-                stars?: number;
-                review?: string;
-                date?: string;
-                helpfulVotes?: number;
-                _links?: { alternate?: { href?: string } };
-                _embedded?: { author?: { name?: string } };
-              }>;
-            };
-          }>(`https://marketplace.atlassian.com/rest/2/addons/${encodeURIComponent(key)}/reviews?limit=15`, {
-            userAgent: config.userAgent,
-            headers: { Accept: "application/json" },
-            timeoutMs: 10_000,
-          });
-
-          for (const r of revData._embedded?.reviews ?? []) {
-            const stars = Number(r.stars ?? 4);
-            const text = stripHtml(r.review || "");
-            if (stars > 3 || text.length < 45) continue;
-            const altHref = r._links?.alternate?.href || prod._links?.alternate?.href;
-            items.push({
-              source: "atlassian_marketplace_reviews",
-              externalId: `atl:${key}:${r.id || text.slice(0, 40)}`,
-              pillar: "2_review_mining",
-              defaultVectors: ["pain_friction", "willingness_to_pay"],
-              title: `[Atlassian ${stars}★ | ${truncate(pname, 45)}] ${truncate(text, 85)}`,
-              body: truncate(`Atlassian Marketplace app "${pname}" (${stars}★): ${text}`, 2200),
-              url: altHref ? `https://marketplace.atlassian.com${altHref}` : `https://marketplace.atlassian.com/search?query=${encodeURIComponent(pname)}`,
-              author: r._embedded?.author?.name,
-              publishedAt: r.date,
-              engagementScore: (5 - stars) * 9 + (r.helpfulVotes ?? 0) * 3,
-              industryHint: "AI, DevTools & Cloud Infra",
-              metadata: { appName: pname, addonKey: key, stars },
-            });
-          }
-        } catch {
-          // Ignore single addon review fetch error
-        }
-      });
-    } catch {
-      // Fail softly
-    }
-
-    return items.slice(0, maxItems);
+    return items;
   },
 };
 
@@ -287,11 +263,11 @@ export const firefoxAmoReviewsCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — official Mozilla Add-ons v5 public REST API",
     description:
-      "Unauthenticated 1–2 star reviews on high-user productivity & workflow extensions (mirrors Chrome Web Store gaps)",
-    enabledByDefault: true,
+      "Off by default: consumer extensions. Unauthenticated 1–2 star reviews on high-user productivity & workflow extensions (mirrors Chrome Web Store gaps)",
+    enabledByDefault: false,
   },
   isConfigured: () => true,
-  async collect({ config, maxItems }) {
+  async collect({ config, maxItems, reportIssue }) {
     const addons = [
       { slug: "lastpass-password-manager", name: "LastPass" },
       { slug: "grammarly-1", name: "Grammarly" },
@@ -331,7 +307,7 @@ export const firefoxAmoReviewsCollector: Collector = {
             source: "firefox_amo_reviews",
             externalId: `amo:${r.id}`,
             pillar: "2_review_mining",
-            defaultVectors: ["pain_friction", "willingness_to_pay"],
+            defaultVectors: ["pain_friction"],
             title: `[Extension ${r.score}★ | ${addon.name}] ${truncate(body, 85)}`,
             body: truncate(`Browser extension "${addon.name}" (${r.score}/5 stars): ${body}`, 2000),
             url: `https://addons.mozilla.org/en-US/firefox/addon/${addon.slug}/reviews/`,
@@ -342,8 +318,8 @@ export const firefoxAmoReviewsCollector: Collector = {
             metadata: { appName: addon.name, slug: addon.slug, score: r.score },
           });
         }
-      } catch {
-        // Resilient per addon
+      } catch (error) {
+        reportIssue(error);
       }
     });
 
@@ -402,7 +378,6 @@ export const pillar2Collectors: Collector[] = [
   appleAppStoreReviewsCollector,
   wordpressPluginsCollector,
   wordpressSupportPainCollector,
-  atlassianMarketplaceReviewsCollector,
   firefoxAmoReviewsCollector,
   steamFeaturedCollector,
 ];

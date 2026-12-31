@@ -4,12 +4,16 @@ import { getCollectorCatalog, runCollectors } from "./collectors/index.js";
 import { loadConfig } from "./config.js";
 import { createSqliteDriver, openDatabase } from "./db/client.js";
 import { SignalRepository } from "./db/repository.js";
+import { applyPreflight, runLlmPreflight } from "./llm/preflight.js";
 import { createStageLlmClients } from "./llm/provider.js";
 import { extractSignals } from "./pipeline/extractor.js";
-import { runFullPipeline } from "./pipeline/runner.js";
+import { summarizeRun } from "./pipeline/health.js";
+import { listProvenProblems } from "./pipeline/problems.js";
+import { checkModels, runFullPipeline } from "./pipeline/runner.js";
+import { buildStagePrompt } from "./pipeline/stages.js";
 import { synthesizeOpportunitiesDetailed } from "./pipeline/synthesizer.js";
 import { triangulateSignals } from "./pipeline/triangulator.js";
-import { PILLAR_META, type PillarId } from "./types.js";
+import { PILLAR_META, PIPELINE_STAGES, type PillarId, type PipelineStage } from "./types.js";
 import { writeOpportunitiesMarkdownFile } from "./utils/export-file.js";
 
 async function main() {
@@ -17,13 +21,54 @@ async function main() {
   const config = loadConfig();
   const db = openDatabase(path.resolve(config.dbPath));
   const repo = new SignalRepository(createSqliteDriver(db));
-  // One shared per-run LLM call budget (MAX_LLM_CALLS_PER_RUN) across extraction + synthesis
-  const llmClients = createStageLlmClients(config);
-  const { extract: extractLlm, synth: synthLlm } = llmClients;
 
-  const pillarArg = args.find((a) => a.startsWith("--pillar="))?.split("=")[1] as PillarId | undefined;
-  const collectorArg = args.find((a) => a.startsWith("--collector="))?.split("=")[1];
+  const flag = (name: string) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+  const pillarArg = flag("pillar") as PillarId | undefined;
+  const collectorArg = flag("collector");
   const notify = args.includes("--notify");
+
+  /** Checks the models first, so that a retired one is replaced and reported here as well. All stages share one budget. */
+  const openLlm = async () => {
+    const preflight = await checkModels(config, repo);
+    for (const w of preflight.warnings) console.warn(`⚠️  ${w}`);
+    return createStageLlmClients(applyPreflight(config, preflight));
+  };
+
+  if (command === "doctor") {
+    const preflight = await runLlmPreflight(config);
+    console.log(`\nLLM: ${preflight.provider}${typeof preflight.keyCreditUsd === "number" ? `, $${preflight.keyCreditUsd.toFixed(2)} left on the key` : ""}`);
+    for (const s of preflight.stages) {
+      console.log(`  ${s.status === "ok" ? "✅" : s.effective ? "⚠️ " : "❌"} ${s.stage.padEnd(8)} ${s.configured}${s.effective === s.configured ? "" : ` → ${s.effective ?? "no model available"}`} (${s.status})`);
+    }
+    for (const w of preflight.warnings) console.log(`  → ${w}`);
+    if (preflight.provider === "none") console.log("  → Without an LLM the radar collects and groups by similar wording, but writes no ideas. Set one key, for example OPENROUTER_API_KEY.");
+
+    const catalog = getCollectorCatalog(config, await repo.getCollectorOverrides()).filter((c) => c.enabled);
+    const waiting = catalog.filter((c) => !c.configured);
+    const inUse = catalog.filter((c) => c.configured).map((c) => c.id);
+    console.log(`\nSources: ${inUse.length} ready`);
+    for (const c of waiting) console.log(`  ⏸  ${c.id}: needs ${(c.requiredEnv ?? []).join(", ")}`);
+    const failed = (await repo.getLatestCollectorRuns()).filter((r) => r.status === "error" && inUse.includes(r.collectorId));
+    for (const r of failed) console.log(`  ❌ ${r.collectorId}: ${r.message ?? "failed"}`);
+    for (const s of await repo.listSilentCollectors(inUse)) console.log(`  ⚠️  ${s.collectorId}: nothing in its last 3 runs${s.message ? ` (${s.message})` : ""}`);
+
+    const [proven, visible] = await Promise.all([listProvenProblems(repo), repo.listOpportunities({ status: "visible", limit: 100 })]);
+    console.log(`\nData: ${proven.length} problems with proven demand, ${visible.length} ideas that survived the critic\n`);
+    if (!preflight.ready) process.exitCode = 1;
+    return;
+  }
+
+  if (command === "prompt") {
+    const stage = args.find((a) => !a.startsWith("--")) as PipelineStage | undefined;
+    if (!stage || !PIPELINE_STAGES.includes(stage)) {
+      console.error(`Name a stage: ${PIPELINE_STAGES.join(", ")}`);
+      process.exitCode = 1;
+      return;
+    }
+    const problemIds = flag("problems")?.split(",").map(Number).filter(Number.isInteger);
+    console.log(await buildStagePrompt(repo, stage, { problemIds, limit: Number(flag("limit")) || undefined }));
+    return;
+  }
 
   if (command === "sources") {
     const catalog = getCollectorCatalog(config);
@@ -56,6 +101,8 @@ async function main() {
   }
 
   if (command === "extract") {
+    const llmClients = await openLlm();
+    const extractLlm = llmClients.extract;
     if (args.includes("--reextract-heuristic")) {
       if (!extractLlm.enabled) {
         console.error(
@@ -64,7 +111,7 @@ async function main() {
         process.exitCode = 1;
         return;
       }
-      const limitArg = Number(args.find((a) => a.startsWith("--limit="))?.split("=")[1]);
+      const limitArg = Number(flag("limit"));
       const requeued = await repo.requeueHeuristicAtomsForReextract(
         Number.isFinite(limitArg) && limitArg > 0 ? limitArg : undefined,
       );
@@ -72,34 +119,36 @@ async function main() {
     }
     const res = await extractSignals(repo, extractLlm, { batchLimit: 1000 });
     console.log(
-      `Extracted ${res.extracted} signal atoms from ${res.processed} raw items (mode: ${res.mode}; LLM batches: ${res.llmBatches}, fallback items: ${res.fallbackItems}; LLM calls used: ${llmClients.budget.used}/${llmClients.budget.max}).`,
+      `Kept ${res.extracted} of ${res.processed} items, dropped ${res.discarded} (mode: ${res.mode}; not read by the LLM: ${res.fallbackItems}; ${llmClients.budget.used} calls, $${llmClients.budget.costUsd.toFixed(3)}).`,
     );
     for (const w of res.warnings) console.warn(`  ⚠️  ${w}`);
     return;
   }
 
   if (command === "triangulate") {
+    const llmClients = await openLlm();
     const clusters = await triangulateSignals(repo, {
       embedder: llmClients.embed,
-      auditorLlm: extractLlm,
+      llm: llmClients.extract,
+      screenLlm: llmClients.synth,
+      onWarning: (message) => console.warn(`⚠️  ${message}`),
     });
-    console.log(`Built ${clusters.length} audited multi-pillar clusters:\n`);
+    console.log(`Found ${clusters.length} themes:\n`);
     for (const c of clusters.slice(0, 12)) {
-      console.log(
-        `• [Score ${c.triangulationScore} | Coherence ${c.coherenceScore ?? 4}/5] ${c.title} (${c.pillarCount} pillars, ${c.vectorCount} vectors, ${c.atomCount} signals)`,
-      );
+      console.log(`• [${c.triangulationScore}] ${c.title}\n  ${c.themeSummary}`);
     }
     return;
   }
 
   if (command === "synthesize") {
-    const synth = await synthesizeOpportunitiesDetailed(config, repo, synthLlm, {
+    const llmClients = await openLlm();
+    const synth = await synthesizeOpportunitiesDetailed(config, repo, llmClients.synth, {
       criticLlm: llmClients.critic,
       forceRegenerate: args.includes("--force"),
     });
     const opps = synth.opportunities;
     console.log(
-      `Synthesized ${opps.length} vetted opportunity dossiers (${synth.quarantinedCount} quarantined, ${synth.cachedCount} cached; mode: ${synth.mode}; LLM: ${synthLlm.enabled ? `${synthLlm.provider}/${synthLlm.model}` : "$0 dossier_pack"}):\n`,
+      `Wrote ${synth.llmCount} briefs (${synth.failedCount} failed, ${synth.cachedCount} unchanged, $${llmClients.budget.costUsd.toFixed(3)}). ${opps.length} visible ideas:\n`,
     );
     for (const w of synth.warnings) console.warn(`  ⚠️  ${w}`);
     for (let i = 0; i < opps.length; i++) {
@@ -110,9 +159,7 @@ async function main() {
   }
 
   if (command === "pipeline") {
-    console.log(
-      `🚀 Running full Signal Radar pipeline (extract: ${extractLlm.enabled ? `${extractLlm.provider}/${extractLlm.model}` : "heuristic"}, synth: ${synthLlm.enabled ? `${synthLlm.provider}/${synthLlm.model}` : "dossier_pack"}, max ${llmClients.budget.max} LLM calls)...\n`,
-    );
+    console.log(`🚀 Collect, read, group, write (at most ${config.maxLlmCallsPerRun} LLM calls${config.maxLlmCostPerRunUsd > 0 ? ` and $${config.maxLlmCostPerRunUsd}` : ""})\n`);
     const report = await runFullPipeline(config, repo, {
       collectOptions: {
         pillars: pillarArg ? [pillarArg] : undefined,
@@ -126,19 +173,31 @@ async function main() {
       },
       notifyWebhooks: notify,
       writeExportFile: writeOpportunitiesMarkdownFile,
-      llmClients,
       onPhase: (phase) => {
         if (phase !== "collecting" && phase !== "done") console.log(`\n⏳ ${phase}...`);
       },
     });
 
-    console.log(
-      `\n✨ Pipeline completed in ${(report.durationMs / 1000).toFixed(1)}s: +${report.totalInserted} raw → ${report.extractedCount} atoms (${report.extractionMode}) → ${report.clustersCount} clusters → ${report.opportunitiesCount} dossiers`,
-    );
-    console.log(`🤖 LLM calls used: ${report.llm.callsUsed}/${report.llm.maxCalls} (extract: ${report.llm.extractModel}, synth: ${report.llm.synthModel})`);
-    for (const w of report.warnings) console.warn(`⚠️  ${w}`);
+    const summary = summarizeRun({
+      inserted: report.totalInserted,
+      extracted: report.extractedCount,
+      discarded: report.discardedCount,
+      themes: report.clustersCount,
+      written: report.briefsWritten,
+      visible: report.opportunitiesCount,
+      costUsd: report.llm.costUsd,
+      health: report.health,
+    });
+    console.log(`\n${report.health.status === "failed" ? "❌" : "✨"} ${(report.durationMs / 1000).toFixed(0)} s: ${summary}`);
+    console.log(`🤖 ${report.llm.callsUsed} LLM calls (read: ${report.llm.extractModel}, write: ${report.llm.synthModel}, attack: ${report.llm.criticModel})`);
+    for (const p of report.health.problems) console.warn(`⚠️  ${p}`);
     if (report.exportPath) console.log(`📄 Exported report: ${report.exportPath}`);
-    console.log("\nTop Opportunities:");
+    if (report.health.status === "failed") process.exitCode = 1;
+    console.log(
+      report.topOpportunities.length > 0
+        ? "\nIdeas that survived the critic:"
+        : "\nNo idea survived the critic. The problems behind them are still there: npm run prompt -- discovery",
+    );
     for (let i = 0; i < Math.min(5, report.topOpportunities.length); i++) {
       const o = report.topOpportunities[i];
       console.log(`  ${i + 1}. [${o.convictionScore}/100] ${o.title} (${o.businessType})`);
@@ -159,12 +218,15 @@ Signal Radar CLI
 Usage:
   npm run sources                        List all 12-pillar collectors & active status
   npm run collect                        Collect live data from all configured sources
-  npm run extract                        Extract atomic signals from unprocessed raw items
+  npm run extract                        Let the LLM read new items and keep checked statements
   npm run extract -- --reextract-heuristic [--limit=N]
                                          Upgrade existing heuristic atoms to LLM atoms
-  npm run triangulate                    Cluster & score multi-pillar signal convergence
-  npm run synthesize                     Generate ranked opportunity dossiers + prompt packs
-  npm run pipeline                       Run full Collect -> Extract -> Triangulate -> Synthesize
+  npm run triangulate                    Group statements into problems and check the evidence
+  npm run synthesize                     Write and attack ideas for the best problems (--force rewrites all)
+  npm run pipeline                       All of the above, starting with collect
+  npm run prompt -- <stage>              Print the prompt for a pipeline stage, with the evidence in it
+                                         (${PIPELINE_STAGES.join(", ")}; --problems=1,2 --limit=5)
+  npm run doctor                         Check models, keys and sources without spending anything
   npm run export                         Export latest opportunities to exports/opportunities-YYYY-MM-DD.md
   npm run dev                            Start Hono API + Interactive Dashboard on http://localhost:${config.port}
 

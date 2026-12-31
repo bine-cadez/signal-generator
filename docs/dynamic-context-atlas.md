@@ -14,6 +14,7 @@ Before building connectors, note major platform shifts that break older tutorial
 
 1. **Reddit killed public RSS feeds and locked down unauthenticated `.json`:** Appending `.rss` is dead; appending `.json` hits aggressive Cloudflare `403` blocks. Pullpush suffers frequent outages.
    - **What works now:** **Arctic Shift** (free historical archive + Hugging Face Parquet dumps, lags a few hours) for backfills; **managed read APIs** (`FetchLayer`, `Bridgly`, `ScrapeBadger`, `SociaVault`) or **Apify / Bright Data** actors for live streams; official OAuth API only if approved for your use case.
+   - **Update, 31 December 2026:** the Arctic Shift API answers with errors, and Reddit [ends public API access in March 2027](https://ppc.land/reddit-to-halt-public-data-api-access-in-march-2027-as-14-000-apps-register/). The route that remains is Google's index, for example through Serper.
 2. **X (Twitter) official API is prohibitively expensive for reads:** Strict pay-per-use (~$0.005/post = **$5.00 per 1,000 tweets**).
    - **What works now:** Third-party read APIs like **`twitterapi.io`** (~$0.15 / 1k tweets), **`SocialData`** (~$0.20 / 1k results), **`ScrapeBadger`**, or **Apify** (~$0.15–$0.40 / 1k tweets).
 3. **Upwork permanently removed RSS feeds (August 20, 2024):** All old `.../rss` search endpoints return `404`, and raw scrapers hit instant Cloudflare `403`s.

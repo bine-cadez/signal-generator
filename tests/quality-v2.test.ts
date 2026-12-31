@@ -196,7 +196,7 @@ describe("Signal Radar v2 Quality Engine", () => {
     }
   });
 
-  it("uses Cloudflare Workers AI bindings for $0 embeddings, caches in DB, and runs Stage 3.5 Cluster Auditor", async () => {
+  it("uses Cloudflare Workers AI bindings for $0 embeddings and caches them in the DB", async () => {
     const repo = new SignalRepository(createSqliteDriver(openDatabase(":memory:")));
     await repo.insertRawItems([
       {
@@ -253,130 +253,6 @@ describe("Signal Radar v2 Quality Engine", () => {
     // Second triangulation reuses cached embeddings (0 additional Workers AI calls!)
     await triangulateSignals(repo, { embedder });
     expect(aiRunMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("quarantines failed YC Tarpit ideas, preserves shortlisted memory, and skips LLM re-synthesis on unchanged clusterHash", async () => {
-    const repo = new SignalRepository(createSqliteDriver(openDatabase(":memory:")));
-    await repo.insertRawItems([
-      {
-        source: "reddit_arctic_shift",
-        externalId: "k1",
-        pillar: "1_direct_pain",
-        defaultVectors: ["pain_friction"],
-        title: "[r/accounting] QuickBooks broke invoice reconciliation after price hike",
-        body: "Paying $200/mo and still doing manual QuickBooks invoice reconciliation every week.",
-        url: "https://reddit.com/k1",
-        industryHint: "Fintech, Tax & Accounting",
-      },
-      {
-        source: "apple_appstore_reviews",
-        externalId: "k2",
-        pillar: "2_review_mining",
-        defaultVectors: ["pain_friction", "willingness_to_pay"],
-        title: "[App Store 1★ | QuickBooks] Broken invoice reconciliation",
-        body: "QuickBooks invoice reconciliation failed twice this week and support is useless.",
-        url: "https://apps.apple.com/k2",
-        industryHint: "Fintech, Tax & Accounting",
-      },
-      {
-        source: "ats_job_boards",
-        externalId: "k3",
-        pillar: "5_hiring_freelance",
-        defaultVectors: ["willingness_to_pay"],
-        title: "[Hiring | Ramp | $140k] QuickBooks Invoice Reconciliation Specialist",
-        body: "Automate SMB QuickBooks invoice reconciliation.",
-        url: "https://jobs.ashbyhq.com/ramp/k3",
-        industryHint: "Fintech, Tax & Accounting",
-      },
-    ]);
-
-    const offlineLlm = createLlmClient(loadConfig({ LLM_PROVIDER: "none" }));
-    await extractSignals(repo, offlineLlm);
-    await triangulateSignals(repo);
-
-    const llmConfig = loadConfig({ LLM_PROVIDER: "openrouter", OPENROUTER_API_KEY: "test-key" });
-    let callCount = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        callCount++;
-        if (callCount === 1) {
-          // Stage 4A Generator
-          return jsonResponse({
-            choices: [
-              {
-                message: {
-                  content: JSON.stringify({
-                    title: "ReconGuard for QuickBooks",
-                    businessType: "B2B Micro-SaaS",
-                    oneLiner: "Catches broken QuickBooks invoice reconciliations automatically before month-end close.",
-                    problemThesis: "SMB bookkeepers lose hours weekly fixing silent QuickBooks sync errors.",
-                    whyNowTrigger: "Recent QuickBooks pricing hikes triggered switching intent.",
-                    willingnessToPayProof: "Teams pay $200/mo + $140k ops hires.",
-                    targetCustomer: "Bookkeeping agencies managing 10-50 SMB QuickBooks files",
-                    proposedWedgeMvp: "Read-only QBO connector sending daily mismatch alerts in 2 weeks.",
-                    monetizationModel: "$79/mo per firm",
-                    distributionChannel: "r/accounting, r/bookkeeping, QuickBooks App Store",
-                    namedCompetitors: ["QuickBooks", "Synder"],
-                    alternativeWedges: [
-                      { title: "Done-for-you monthly recon audit", businessType: "Productized Service", angle: "Zero software friction", mvp: "Manual weekly Slack audit report" },
-                    ],
-                    validationPlan: [
-                      { step: "DM 5 r/accounting posters", channel: "https://reddit.com/k1", goal: "Confirm weekly hours lost" },
-                    ],
-                    devilsAdvocateRisks: ["Intuit could fix native sync"],
-                    convictionScore: 84,
-                  }),
-                },
-              },
-            ],
-          });
-        }
-        // Stage 4C Adversarial Critic (passes strong idea)
-        return jsonResponse({
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  isCoherentEvidence: true,
-                  tarpitVerdict: "pass",
-                  tarpitCheck: "Single-player B2B utility riding verified paid incumbent frustration.",
-                  scorecard: {
-                    painSeverity: 9,
-                    wtpProof: 9,
-                    timingCatalyst: 8,
-                    soloFit: 8,
-                    distributionClarity: 8,
-                    antiTarpit: 8,
-                  },
-                  refinedRisks: ["Intuit API rate limits", "Bookkeeper switching inertia"],
-                  quarantineReason: null,
-                }),
-              },
-            },
-          ],
-        });
-      }),
-    );
-
-    const synthClient = createLlmClient(llmConfig);
-    const res1 = await synthesizeOpportunitiesDetailed(llmConfig, repo, synthClient, { criticLlm: synthClient });
-    expect(callCount).toBe(2); // 1 generator + 1 critic
-    expect(res1.opportunities).toHaveLength(1);
-    expect(res1.opportunities[0].title).toBe("ReconGuard for QuickBooks");
-    expect(res1.opportunities[0].scorecard?.painSeverity).toBe(9);
-    expect(res1.opportunities[0].alternativeWedges).toHaveLength(1);
-    expect(res1.opportunities[0].validationPlan).toHaveLength(1);
-    expect(res1.opportunities[0].marketState).toBe("incumbent_gap");
-
-    // User shortlists the opportunity; re-clustering + re-synthesizing unchanged cluster skips LLM calls & preserves shortlist!
-    await repo.updateOpportunityStatus(res1.opportunities[0].id, "shortlisted");
-    await triangulateSignals(repo); // must NOT cascade-delete opportunities!
-    const res2 = await synthesizeOpportunitiesDetailed(llmConfig, repo, synthClient, { criticLlm: synthClient });
-    expect(callCount).toBe(2); // ZERO extra LLM calls!
-    expect(res2.cachedCount).toBe(1);
-    expect(res2.opportunities[0].status).toBe("shortlisted");
-    expect(res2.opportunities[0].runsSeen).toBe(2);
   });
 
   it("supports new v2 API endpoints (triage status, Idea Lens CRUD, collector mute/enable) and upgrades legacy v1 DBs safely", async () => {

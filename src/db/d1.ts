@@ -1,4 +1,5 @@
 import type { SqlDriver, SqlParam, SqlRunResult, SqlStatement } from "./driver.js";
+import { EVIDENCE_TABLES } from "./schema.js";
 
 /**
  * Minimal structural subset of Cloudflare's `D1Database` binding so this module compiles cleanly
@@ -60,4 +61,19 @@ export function createD1Driver(db: D1DatabaseLike): SqlDriver {
       return results;
     },
   };
+}
+
+const ready = new WeakMap<D1DatabaseLike, Promise<unknown>>();
+
+/** The driver for a D1 binding, after creating any table from migration 0003 that is still missing. */
+export async function openD1(db: D1DatabaseLike): Promise<SqlDriver> {
+  const driver = createD1Driver(db);
+  let setup = ready.get(db);
+  if (!setup) {
+    setup = driver.batch(EVIDENCE_TABLES.map((sql) => ({ sql })));
+    ready.set(db, setup);
+    setup.catch(() => ready.delete(db)); // Try again on the next request
+  }
+  await setup;
+  return driver;
 }

@@ -17,6 +17,8 @@
     "pipeline": "NODE_OPTIONS='--no-warnings=ExperimentalWarning' tsx src/cli.ts pipeline",
     "export": "NODE_OPTIONS='--no-warnings=ExperimentalWarning' tsx src/cli.ts export",
     "sources": "NODE_OPTIONS='--no-warnings=ExperimentalWarning' tsx src/cli.ts sources",
+    "doctor": "NODE_OPTIONS='--no-warnings=ExperimentalWarning' tsx src/cli.ts doctor",
+    "prompt": "NODE_OPTIONS='--no-warnings=ExperimentalWarning' tsx src/cli.ts prompt",
     "build": "tsc",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "typecheck:worker": "tsc -p tsconfig.worker.json --noEmit",

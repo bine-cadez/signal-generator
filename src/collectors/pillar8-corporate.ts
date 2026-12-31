@@ -11,7 +11,7 @@ export const secEdgarFormDCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — official SEC EDGAR EFTS JSON + Atom fallback (compliant User-Agent)",
     description: "Catches newly funded startups filing Regulation D private placements months before press coverage",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {

@@ -1,10 +1,13 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig, type AppConfig } from "../src/config.js";
 import { createSqliteDriver, openDatabase } from "../src/db/client.js";
 import { SignalRepository } from "../src/db/repository.js";
 import { createApp } from "../src/server/app.js";
+import { daysAgo, offlineConfig, repoWithTheme, stubLlm, writeBriefs } from "./fixtures.js";
+
+afterEach(() => vi.unstubAllGlobals());
 
 const URL_ = "http://localhost:3847/mcp";
 
@@ -49,12 +52,69 @@ describe("MCP endpoint", () => {
       "get_idea_lens",
       "get_opportunity",
       "get_overview",
+      "get_pipeline_guide",
+      "get_stage_prompt",
       "list_clusters",
       "list_opportunities",
+      "list_paid_products",
+      "list_problems",
       "list_sources",
       "list_watch_targets",
+      "record_stage_result",
       "search_signals",
+      "submit_evidence",
     ]);
+  });
+
+  it("carries a problem through the research pipeline", async () => {
+    const repo = await repoWithTheme();
+    stubLlm();
+    await writeBriefs(repo);
+    vi.unstubAllGlobals();
+    const { app } = createApp({ ...offlineConfig(), dashboardPassword: undefined, serperApiKey: undefined }, repo);
+    const { client, call } = await connect(app);
+
+    const guide = (await call("get_pipeline_guide")).text;
+    const { prompts } = await client.listPrompts();
+    expect(prompts.map((p) => p.name)).toEqual(["find_business_ideas"]);
+    const { messages } = await client.getPrompt({ name: "find_business_ideas" });
+    expect((messages[0].content as { text: string }).text).toContain(guide);
+
+    const { count, problems } = (await call("list_problems")).data();
+    expect(count).toBe(1);
+    expect(problems[0]).toMatchObject({
+      problem: "Timesheets for Jira: The timesheet export leaves out weekend entries",
+      people: 6,
+      status: "active",
+      radarIdea: { title: "Complete timesheet export for Jira payroll" },
+      rejectedBecause: null,
+    });
+    const { id } = problems[0];
+    const { products } = (await call("list_paid_products")).data();
+    expect(products[0]).toMatchObject({ marketplace: "atlassian", unhappyCustomers: 40 });
+
+    const prompt = await call("get_stage_prompt", { stage: "competition", problemIds: [id] });
+    expect(prompt.text).toMatch(/^# Stage 2 of 6: Competition/);
+    expect(prompt.text).toContain(`## Problem ${id}: `);
+
+    const page = "https://example.com/thread/7";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<p>Our weekend shifts vanish from every export we make.</p>")));
+    const quote = { problemId: id, url: page, publishedAt: daysAgo(4).slice(0, 10), speaker: "customer", author: "sam" };
+    const handedIn = (await call("submit_evidence", {
+      quotes: [
+        { ...quote, quote: "Our weekend shifts vanish from every export we make." },
+        { ...quote, quote: "Our weekend shifts vanish from each export we make." },
+      ],
+    })).data();
+    expect(handedIn.results.map((r: { status: string }) => r.status)).toEqual(["stored", "rejected"]);
+    expect(handedIn.problems).toEqual([expect.objectContaining({ problemId: id, people: 7 })]);
+
+    const verdict = { problemId: id, stage: "devils_advocate", verdict: "kill", summary: "The vendor shipped this on 3 December." };
+    expect((await call("record_stage_result", verdict)).data()).toMatchObject({ recorded: true, status: "dismissed" });
+    expect((await call("list_problems")).data().count).toBe(0);
+    expect((await call("get_opportunity", { id })).data().stageResults).toEqual([expect.objectContaining({ stage: "devils_advocate", verdict: "kill" })]);
+    expect((await call("get_stage_prompt", { stage: "ranking" })).isError).toBe(true);
+    expect((await call("record_stage_result", { ...verdict, problemId: 9999 })).isError).toBe(true);
   });
 
   it("serves every read tool, matching the REST payloads", async () => {

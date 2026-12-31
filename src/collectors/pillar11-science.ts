@@ -12,7 +12,7 @@ export const hfDailyPapersCollector: Collector = {
     estimatedCostNote: "$0 — official Hugging Face Daily Papers public JSON API",
     description:
       "Community-upvoted practical AI/multimodal/agent research papers — dramatically higher signal than raw arXiv firehoses",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -72,7 +72,7 @@ export const openAlexPapersCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — open scholarly graph API (250M+ works)",
     description: "Fast-cited recent papers across AI, biotech, materials, robotics, and energy showing brand-new capability unlocks",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -150,7 +150,7 @@ export const nihReporterCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — official NIH RePORTER JSON API v2",
     description: "Large non-dilutive health/biotech grants showing medical diagnostics, devices, and clinical workflows receiving major funding",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -213,7 +213,7 @@ export const nsfAwardsCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — official NSF Awards Public API",
     description: "Tracks National Science Foundation grants including SBIR/STTR commercialization awards across robotics, climate, manufacturing & AI",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {

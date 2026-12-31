@@ -58,7 +58,7 @@ export const googleNewsTriggersCollector: Collector = {
     enabledByDefault: true,
   },
   isConfigured: () => true,
-  async collect({ config, maxItems }) {
+  async collect({ config, maxItems, reportIssue }) {
     const perQuery = Math.max(4, Math.ceil(maxItems / config.googleNewsQueries.length));
     const items: RawItemInput[] = [];
     const seen = new Set<string>();
@@ -86,8 +86,8 @@ export const googleNewsTriggersCollector: Collector = {
             metadata: { triggerCategory: label, query },
           });
         }
-      } catch {
-        // Ignore single query outage
+      } catch (error) {
+        reportIssue(error);
       }
     });
 

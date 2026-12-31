@@ -4,6 +4,8 @@ import { getCollectorCatalog, runCollectors } from "../collectors/index.js";
 import type { AppConfig } from "../config.js";
 import type { SignalRepository, StoredJobRecord } from "../db/repository.js";
 import { createStageLlmClients } from "../llm/provider.js";
+import { PREFLIGHT_SETTING, type LlmPreflight } from "../llm/preflight.js";
+import { assessRunHealth, jobOutcome, summarizeRun, type RunHealth } from "../pipeline/health.js";
 import {
   formatOpportunitiesMarkdown,
   runFullPipeline,
@@ -62,6 +64,7 @@ interface JobOutcome {
   full: Record<string, unknown>;
   /** Compact payload stored on the job for polling. */
   compact: unknown;
+  health: RunHealth;
 }
 
 export type LaunchResult =
@@ -103,6 +106,8 @@ const IdeaLensSchema = z.object({
   maxMvpWeeks: z.number().int().min(1).max(26),
   excludedDomains: z.array(z.string().trim().min(1).max(80)).max(15),
   customFocus: z.string().trim().max(400),
+  /** Optional, so that older clients keep working. */
+  founderProfile: z.string().trim().max(1000).optional(),
 });
 
 const RunBodySchema = z
@@ -167,10 +172,13 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
         maxItemsPerCollector: params.maxItemsPerCollector,
       });
       const totals = summarizeCollect(results);
+      const ran = results.filter((r) => r.status !== "skipped").map((r) => r.collectorId);
+      const health = assessRunHealth({ collectors: results, silent: await repo.listSilentCollectors(ran) });
       return {
-        summary: `Collected ${totals.fetched} items (+${totals.inserted} new) from ${totals.ok} collector(s)${totals.failed ? `, ${totals.failed} failed` : ""}`,
-        full: { fetched: totals.fetched, inserted: totals.inserted, results },
-        compact: { ...totals, collectors: results.length },
+        summary: `Collected ${totals.fetched} items (+${totals.inserted} new) from ${totals.ok} source(s)${totals.failed ? `, ${totals.failed} failed` : ""}`,
+        full: { fetched: totals.fetched, inserted: totals.inserted, results, health },
+        compact: { ...totals, collectors: results.length, health },
+        health,
       };
     }
 
@@ -180,14 +188,26 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
       writeExportFile: isAnalyze ? undefined : options.writeExportFile,
       notifyWebhooks: kind === "cron_pipeline" ? params.notifyWebhooks ?? true : params.notifyWebhooks,
       collectOptions: isAnalyze ? undefined : { pillars: params.pillars, collectorIds: params.collectorIds },
-      llmClients: createStageLlmClients(config),
       onPhase: setPhase,
     });
     state.lastReport = report;
-    const warn = report.warnings.length ? ` (${report.warnings.length} warning(s))` : "";
+    const outcome = {
+      summary: summarizeRun({
+        inserted: isAnalyze ? null : report.totalInserted,
+        extracted: report.extractedCount,
+        discarded: report.discardedCount,
+        themes: report.clustersCount,
+        written: report.briefsWritten,
+        visible: report.opportunitiesCount,
+        costUsd: report.llm.costUsd,
+        health: report.health,
+      }),
+      compact: compactPipelineReport(report),
+      health: report.health,
+    };
     if (isAnalyze) {
       return {
-        summary: `Extracted ${report.extractedCount} atoms (${report.extractionMode}) → ${report.clustersCount} clusters → ${report.opportunitiesCount} dossiers${warn}`,
+        ...outcome,
         full: {
           extracted: {
             processed: report.extractedCount,
@@ -197,16 +217,12 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
           clustersCount: report.clustersCount,
           opportunitiesCount: report.opportunitiesCount,
           warnings: report.warnings,
+          health: report.health,
           llm: report.llm,
         },
-        compact: compactPipelineReport(report),
       };
     }
-    return {
-      summary: `+${report.totalInserted} new signals → ${report.extractedCount} atoms → ${report.clustersCount} clusters → ${report.opportunitiesCount} dossiers in ${(report.durationMs / 1000).toFixed(1)}s${warn}`,
-      full: { report },
-      compact: compactPipelineReport(report),
-    };
+    return { ...outcome, full: { report } };
   }
 
   /** Default in-process background job runner (used by Node server and Vitest). */
@@ -237,10 +253,10 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
       .then(() => executeJobInProcess(kind, params, setPhase))
       .then(
         (outcome) => {
-          job.status = "completed";
-          job.phase = "done";
+          Object.assign(job, jobOutcome(outcome.health));
           job.summary = outcome.summary;
           job.report = outcome.compact;
+          state.lastError = job.error;
           return outcome.full;
         },
         (error: unknown) => {
@@ -303,7 +319,7 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
 
     const { job, full } = await launched.done;
     if (job.status === "failed") {
-      return c.json({ ok: false, error: job.error, job }, 500);
+      return c.json({ ok: false, error: job.error, job, ...(full ?? {}) }, 500);
     }
     return c.json({ ok: true, job, ...(full ?? {}) });
   }
@@ -354,20 +370,21 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
   });
 
   async function getOverview() {
-    const [stats, snap, overrides] = await Promise.all([
+    const catalog = getCollectorCatalog(config, await repo.getCollectorOverrides());
+    const inUse = catalog.filter((x) => x.configured && x.enabled).map((x) => x.id);
+    const [stats, snap, preflight, silentSources] = await Promise.all([
       repo.getOverviewStats(),
       backend.getSnapshot(),
-      repo.getCollectorOverrides(),
+      repo.getSetting<LlmPreflight>(PREFLIGHT_SETTING),
+      repo.listSilentCollectors(inUse),
     ]);
     const clients = createStageLlmClients(config);
-    const catalog = getCollectorCatalog(config, overrides);
-    const configuredCount = catalog.filter((x) => x.configured && x.enabled).length;
     return {
       ...stats,
       pillars: PILLAR_META,
       collectors: {
         total: catalog.length,
-        configured: configuredCount,
+        configured: inUse.length,
         freeNoKey: catalog.filter((x) => x.costTier === "free_no_key").length,
       },
       llm: {
@@ -380,7 +397,12 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
         criticModel: clients.critic.model,
         embedModel: clients.embed.enabled ? `${clients.embed.provider}/${clients.embed.model}` : "tfidf-lexical",
         maxCallsPerRun: config.maxLlmCallsPerRun,
+        maxCostPerRunUsd: config.maxLlmCostPerRunUsd,
+        /** Result of the model check at the start of the last run. */
+        preflight,
       },
+      /** Sources that returned nothing in each of their last 3 runs. */
+      silentSources,
       runningJob: snap.currentJob?.kind ?? null,
       currentJob: publicJob(snap.currentJob),
       lastJob: publicJob(snap.lastJob),
@@ -470,7 +492,7 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
     const body = await c.req.json().catch(() => null);
     const parsed = IdeaLensSchema.safeParse(body);
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
-    const saved = await repo.saveIdeaLens(parsed.data);
+    const saved = await repo.saveIdeaLens({ ...(await repo.getIdeaLens()), ...parsed.data });
     return c.json({ ok: true, lens: saved });
   });
 

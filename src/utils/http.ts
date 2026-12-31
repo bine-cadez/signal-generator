@@ -7,6 +7,8 @@ export interface FetchOptions {
   timeoutMs?: number;
   /** Number of retries AFTER the first attempt (only for retryable failures). Default 1. */
   retries?: number;
+  /** How many of those retries may follow a timeout. Default: all of them. */
+  timeoutRetries?: number;
   /** Base delay for exponential backoff (ms). Default 500. */
   retryBaseMs?: number;
   userAgent?: string;
@@ -78,18 +80,22 @@ export function computeBackoffMs(attempt: number, baseMs = 500): number {
   return Math.min(MAX_BACKOFF_MS, Math.round(exp + jitter));
 }
 
+export function isTimeoutError(error: unknown): boolean {
+  return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+}
+
 /**
  * Decide whether an error is transient. Deterministic client errors (400/401/403/404/422 …) are NOT
  * retried — retrying them only burns quota/credits. 429, 5xx, timeouts and network failures are.
  */
 export function isRetryableError(error: unknown): boolean {
   if (error instanceof HttpError) return error.retryable;
+  if (isTimeoutError(error)) return true;
   if (error instanceof Error) {
-    if (error.name === "AbortError" || error.name === "TimeoutError") return true;
     // undici network failures surface as TypeError("fetch failed") with a cause (ECONNRESET, ENOTFOUND, …)
     // (an invalid URL is also a TypeError, but deterministic — so match the undici wording only)
     if (error.name === "TypeError" && /fetch failed|terminated|other side closed/i.test(error.message)) return true;
-    if (/ECONNRESET|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED|socket hang up|network/i.test(error.message)) return true;
+    if (/ECONNRESET|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED|socket hang up|network|could not be resolved/i.test(error.message)) return true;
   }
   return false;
 }
@@ -100,6 +106,7 @@ export async function fetchText(url: string, options: FetchOptions = {}): Promis
   const baseMs = options.retryBaseMs ?? 500;
   const maxRedirects = Math.max(0, options.maxRedirects ?? 5);
   let lastError: unknown;
+  let timeouts = 0;
 
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
@@ -176,6 +183,7 @@ export async function fetchText(url: string, options: FetchOptions = {}): Promis
     } catch (error) {
       lastError = error;
       if (attempt >= retries || !isRetryableError(error)) break;
+      if (isTimeoutError(error) && ++timeouts > (options.timeoutRetries ?? retries)) break;
       const retryAfter = error instanceof HttpError ? error.retryAfterMs : null;
       await sleep(retryAfter ?? computeBackoffMs(attempt, baseMs));
     }
@@ -256,7 +264,7 @@ export function parseXmlFeed(xml: string): FeedItem[] {
           extractTag(block, "pubDate") ||
           "",
       ) || undefined;
-    const author = decodeXml(extractTag(block, "name") || extractTag(block, "author") || "") || undefined;
+    const author = decodeXml(extractTag(block, "name") || extractTag(block, "dc:creator") || extractTag(block, "author") || "") || undefined;
     const traffic = decodeXml(extractTag(block, "ht:approx_traffic") || "");
     const newsTitle = decodeXml(extractTag(block, "ht:news_item_title") || "");
 

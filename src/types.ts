@@ -104,15 +104,149 @@ export type BuyerType =
   | "developer"
   | "prosumer"
   | "consumer"
-  | "gov_civic";
+  | "gov_civic"
+  | "unknown";
 
-export type PainFrequency = "daily" | "weekly" | "monthly" | "one_off";
+export type PainFrequency = "daily" | "weekly" | "monthly" | "one_off" | "unknown";
 
-export type MarketState = "open_wedge" | "incumbent_gap" | "crowded_clones";
+export type MarketState = "open_wedge" | "incumbent_gap" | "crowded_clones" | "unchecked";
 
 export type OpportunityStatus = "active" | "shortlisted" | "dismissed" | "quarantined";
 
 export type CostTier = "free_no_key" | "free_key" | "micro_payg";
+
+/** What a raw item contributes to a theme. */
+export type EvidenceKind = "complaint" | "request" | "workaround" | "spend" | "context";
+
+/** Who is speaking. Vendors, consultants and commentators never count as demand. */
+export type SpeakerRole = "customer" | "vendor" | "observer" | "unknown";
+
+/**
+ * How close evidence is to a real purchase:
+ * 0 context · 1 complaint or request · 2 workaround that costs time or labour · 3 price on a page ·
+ * 4 a buyer says what they pay or would pay · 5 paying customers observed on a paid-only product
+ */
+export type MoneyLevel = 0 | 1 | 2 | 3 | 4 | 5;
+
+/** Graded in code by src/pipeline/evidence.ts. */
+export interface AtomEvidence {
+  kind: EvidenceKind;
+  moneyLevel: MoneyLevel;
+  /** The speaker's own words. */
+  quote: string;
+  /** The sentence that earned a money level of 2 or more. */
+  proof: string | null;
+  /** True when the quote was found word for word in the source text. */
+  verified: boolean;
+  speaker: SpeakerRole;
+  /** One person counts once, however often they post. */
+  voice: string;
+  /** Independent origin: a site or community, not a collector. */
+  origin: string;
+  /** Product the item is about. */
+  anchor: string | null;
+  /** Request or question that the item is a reply to. Set only where the replies are about the same problem. */
+  thread: string | null;
+  /** People who voted for this request. */
+  votes: number;
+  /** What the idea board shows about the request: how long it is open and what the vendor says. */
+  requestNote: string | null;
+  /** Why the request is no longer open, for example because the vendor has shipped it. Null while it is. */
+  settled: string | null;
+}
+
+/** "unlisted" has paid plans, but the page we read shows no price. "unknown" does not even say whether it costs anything. */
+export type PricingModel = "paid" | "freemium" | "free" | "unlisted" | "unknown";
+
+/** A product people pay for, as shown on its marketplace or pricing page on one day. */
+export interface MarketProduct {
+  anchor: string;
+  marketplace: string;
+  name: string;
+  url: string;
+  /** What it does, in the vendor's words. Only for products just found by a search; not stored. */
+  about?: string;
+  category?: string;
+  /** Lowest paid price shown. */
+  priceFrom: number | null;
+  currency: string | null;
+  period: "month" | "year" | "once" | null;
+  pricing: PricingModel;
+  rating: number | null;
+  reviewCount: number;
+  /** Reviewers who gave 3 stars or fewer: exact if the page has a breakdown, else the minimum the average allows. */
+  unhappyCount: number;
+  installs: number | null;
+  /** YYYY-MM-DD */
+  observedOn: string;
+}
+
+export interface EvidenceGate {
+  id: "voices" | "money" | "recent" | "allowed" | "open" | "coherent" | "solvable";
+  passed: boolean;
+  /** What was found, and what is missing when the gate failed. */
+  detail: string;
+  /** Failed only because no model has looked at it yet. */
+  unchecked?: true;
+}
+
+/** A model's quick answer to: could someone other than the vendor solve this, and does it matter to a business? */
+export interface ThemeCheck {
+  solvable: boolean;
+  /** "money" when the problem costs these people money, customers or hours; "friction" when it annoys them. */
+  stakes: "money" | "friction";
+  reason: string;
+  /** What someone would type to find an existing solution. */
+  search: string;
+}
+
+/** How well a theme's demand is proven. This is not a probability of success. */
+export interface EvidenceAssessment {
+  /** The shared problem in one line. Missing in assessments stored before it was added. */
+  problem?: string;
+  /** 0..100 */
+  score: number;
+  moneyLevel: MoneyLevel;
+  /** Different people with a verified statement. */
+  voices: number;
+  /** Votes on the requests in this theme. */
+  votes: number;
+  /** What the problem costs these people, as judged by the screening model. */
+  stakes?: ThemeCheck["stakes"];
+  /** How many of the unhappy people read about the main product have this problem. */
+  share?: { product: string; people: number; of: number };
+  origins: string[];
+  newestAt: string | null;
+  products: MarketProduct[];
+  gates: EvidenceGate[];
+  passed: boolean;
+  /** What the current brief was written from. A brief is rewritten when the evidence has clearly outgrown it. */
+  basis?: { voices: number; votes: number; moneyLevel: MoneyLevel };
+  /** What the writer or the critic found wrong with the evidence itself. It stands until a new brief is written. */
+  objection?: { gate: "coherent" | "solvable"; detail: string };
+}
+
+export const PIPELINE_STAGES = ["discovery", "competition", "ideation", "validation", "devils_advocate", "ranking"] as const;
+export type PipelineStage = (typeof PIPELINE_STAGES)[number];
+
+export const STAGE_VERDICTS = ["advance", "park", "kill"] as const;
+export type StageVerdict = (typeof STAGE_VERDICTS)[number];
+
+/** What one stage of the research pipeline concluded about a theme (docs/PIPELINE.md). */
+export interface StageResultInput {
+  stage: PipelineStage;
+  verdict: StageVerdict;
+  /** Model that did the work, e.g. "claude-opus-5-6". */
+  model: string | null;
+  summary: string;
+  details: unknown;
+}
+
+export interface StageResult extends StageResultInput {
+  id: number;
+  opportunityKey: string;
+  createdAt: string;
+}
 
 export interface RawItemInput {
   source: string;
@@ -161,6 +295,8 @@ export interface SignalAtomInput {
   buyerType?: BuyerType;
   painFrequency?: PainFrequency;
   jurisdiction?: string;
+  /** Missing on atoms extracted before evidence grading existed; those are left out of themes. */
+  evidence?: AtomEvidence;
 }
 
 export interface SignalAtomRecord extends SignalAtomInput {
@@ -186,6 +322,7 @@ export interface TriangulatedCluster {
   coherenceScore?: number;
   coherenceNote?: string | null;
   clusterHash?: string | null;
+  check?: ThemeCheck;
   createdAt: string;
   updatedAt: string;
 }
@@ -242,6 +379,10 @@ export interface OpportunityDossier {
   synthesisMode: "llm" | "dossier_pack";
   promptPack: string;
   clusterHash?: string | null;
+  /** Null for briefs written before evidence was graded. */
+  evidence?: EvidenceAssessment | null;
+  /** Raw items behind the theme. They keep its identity stable from run to run. */
+  rawItemIds?: number[];
   runsSeen?: number;
   previousScore?: number | null;
   firstSeenAt?: string;
@@ -256,6 +397,8 @@ export interface IdeaLens {
   maxMvpWeeks: number;
   excludedDomains: string[];
   customFocus: string;
+  /** Hours a week, income goal, skills, people they can already reach, test budget. "" when unknown. */
+  founderProfile: string;
 }
 
 export const DEFAULT_IDEA_LENS: IdeaLens = {
@@ -276,6 +419,7 @@ export const DEFAULT_IDEA_LENS: IdeaLens = {
     "Two-sided consumer social networks",
   ],
   customFocus: "",
+  founderProfile: "",
 };
 
 export interface CollectorDescriptor {

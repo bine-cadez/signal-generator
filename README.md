@@ -1,42 +1,47 @@
 # 📡 Signal Radar
 
-**12-Pillar Real-Time Dynamic Context Aggregator, Signal Triangulator & AI Product Ideation Engine** built in TypeScript — runs natively on **Cloudflare Workers + D1 + Workflows + Workers AI** ($5/mo Workers Paid) or locally on **Node 22+ / Docker** (`node:sqlite`, Hono, Croner).
+Finds problems that people demonstrably have with products they pay for, and drafts business ideas for the best ones. Built in TypeScript; runs on **Cloudflare Workers + D1 + Workflows** or on **Node 22+ / Docker** (`node:sqlite`, Hono, Croner).
 
-Works **100% out of the box at $0/month with ZERO API keys** across **all 12 context pillars** and **every kind of business** (B2B SaaS, local trades/SMB, healthcare, fintech, e-commerce, real estate/construction, automotive/logistics, GovCon, hardware/IoT, creator/gaming, deep-tech).
-
----
-
-## Why This Exists
-
-Asking an AI cold for a business idea produces generic clichés. Great opportunities sit where **four independent real-time vectors converge**:
-
-> **Active Pain** × **Willingness-to-Pay Proof** × **Timing / Trigger Event** × **New Capability Enabler**
-
-Signal Radar v2 continuously harvests high-intent signals across 12 orthogonal pillars (1–3★ B2B App Store / WordPress / Atlassian / Firefox reviews, n8n glue workflows, Bluesky/HN/Reddit pain queries, CFPB complaint spikes, SEC Form D filings, Hugging Face Daily Papers, pricing-page diffs, hiring-for-manual-ops, and regulatory triggers), then runs a **5-stage Quality Engine**:
-
-1. **Noise Gate & JTBD Extraction** — drops pop-culture/sports/promo noise before spending tokens and extracts structured *Job-to-be-Done*, *Broken Constraint*, *Current Workaround*, *Buyer Type*, *Pain Frequency*, and *Jurisdiction*.
-2. **Semantic Clustering + Anti-Mashup Auditor** — pairs cached semantic embeddings (free Cloudflare Workers AI `@cf/baai/bge-base-en-v1.5` or OpenRouter/OpenAI/TF-IDF fallback) with order-independent agglomerative clustering, cross-jurisdiction guards, and an LLM coherence audit.
-3. **Divergent 3-Wedge Synthesis** — generates 3 candidate product wedges per cluster (micro-tool, workflow automation, vertical AI), selects the sharpest winner, checks real market saturation (`open_wedge` / `incumbent_gap` / `crowded_clones`), and builds a 48-hour validation plan.
-4. **Independent Adversarial Critic & YC Tarpit Check** — scores every idea on a **6-axis Scorecard** (Pain Acuity, Buyer & WTP, Distribution Wedge, Timing, Defensibility, Evidence Coherence) and quarantines weak or tarpit ideas automatically.
-5. **Longitudinal Memory & Founder Idea Lens** — tracks recurring ideas across runs via delta caching (unchanged clusters cost $0), preserves `Shortlisted` / `Dismissed` triage decisions across re-clusters, and steers synthesis with your custom **Founder Idea Lens**.
+It is the first step of a research pipeline: agents take the proven problems over MCP and turn them into a ranked shortlist. [docs/PIPELINE.md](docs/PIPELINE.md) explains the stages, the rules and the evidence behind them.
 
 ---
 
-## Quick Start ($0, Zero Keys)
+## How It Works
+
+Asking an AI for a business idea produces clichés. Collecting complaints is not enough either: they may come from one loud person, or from people who would never pay. So the radar checks the evidence first and writes ideas last.
+
+1. **Collect.** 21 of 54 sources are on by default, 16 of them without any key: feature requests on public idea boards (Jira, Asana, n8n, Glide, Coda, Ghost and more), reviews of paid apps, forums of business products, and marketplace prices. The rest, such as job ads, filings and research papers, can be switched on in the dashboard.
+2. **Read.** A model picks the statements of people with a problem. Code keeps a quote only if it is on the page word for word, counts every person once and leaves out vendors.
+3. **Group.** Statements about the same specific problem become a theme. Being about the same product is not enough.
+4. **Check.** A theme needs at least 3 people (5 votes count as one), a paid product or a stated payment, a recent statement by a customer, a vendor who is not already solving it, and somebody else who could. Everything else is set aside with the reason, before any expensive model is called.
+5. **Write and attack.** One model writes the idea, a stronger one tries to destroy it. The radar searches the marketplaces for rivals, and ideas with a fatal flaw are quarantined together with the argument.
+6. **Remember.** Themes keep their identity between runs. Unchanged ones cost nothing, requests are read again until the vendor settles them, and what you shortlist or dismiss stays that way.
+
+A problem whose idea was rejected stays on the list of proven problems. The research pipeline gets it together with the reason, and can look for a better answer.
+
+---
+
+## Quick Start
 
 ```bash
 npm install
-npm run pipeline    # Collect live data across all 12 pillars -> extract -> triangulate -> build dossiers
-npm run dev         # Open interactive dashboard at http://localhost:3847
+cp .env.example .env   # add one LLM key, e.g. OPENROUTER_API_KEY
+npm run doctor         # checks models, keys and sources without spending anything
+npm run pipeline       # collect, read, group, check, write: about 5 minutes and $1
+npm run dev            # dashboard at http://localhost:3847
 ```
+
+Collecting works without any key. Without an LLM, items are only grouped by similar wording, and no ideas are written.
 
 ## CLI Commands
 
+- `npm run doctor` — Check models, keys and sources, and show what failed last time
+- `npm run prompt -- <stage>` — Print the complete prompt for a research stage, with the evidence in it (`--problems=1,2`, `--limit=5`)
 - `npm run sources` — List all collectors, cost tiers, and configured status
 - `npm run collect` — Run live collectors (`--pillar=1_direct_pain` or `--collector=hn_algolia,cfpb_complaints`)
 - `npm run extract` — Extract structured signal atoms from raw items (`-- --reextract-heuristic [--limit=N]` upgrades existing heuristic atoms to LLM atoms)
-- `npm run triangulate` — Cluster and score cross-pillar convergence
-- `npm run synthesize` — Generate ranked Opportunity Dossiers & Prompt Packs
+- `npm run triangulate` — Group statements into problems and check the evidence
+- `npm run synthesize` — Write and attack ideas for the best problems (`-- --force` rewrites all)
 - `npm run pipeline` — Full end-to-end run + Markdown export (`--notify` sends Discord/Slack/Telegram digest)
 - `npm run export` — Export latest dossiers to `exports/opportunities-YYYY-MM-DD.md`
 - `npm test` — Run Vitest test suite
@@ -53,10 +58,11 @@ claude mcp add --transport http signal-radar http://localhost:3847/mcp
 claude mcp add --transport http signal-radar https://<your-host>/mcp --header "Authorization: Bearer <password>"
 ```
 
+- **Research pipeline:** `get_pipeline_guide`, `list_problems`, `get_stage_prompt`, `list_paid_products`, `submit_evidence`, `record_stage_result`, and the prompt `find_business_ideas`
 - **Read:** `get_overview`, `list_opportunities`, `get_opportunity`, `search_signals`, `list_clusters`, `list_sources`, `get_idea_lens`, `export_markdown`, `list_watch_targets`
 - **Write:** `add_watch_target`, `delete_watch_target`
 
-Pipeline runs are not exposed, so an agent cannot trigger LLM spend. The endpoint uses the same auth as the dashboard: without `DASHBOARD_PASSWORD` it is open to anyone who can reach the server. Clients must be able to send a custom header; OAuth is not supported.
+Radar runs are not exposed, so an agent cannot trigger LLM spend. `submit_evidence` opens the pages it is given, and with `SERPER_API_KEY` it also asks Google when a page blocks it. The endpoint uses the same auth as the dashboard: without `DASHBOARD_PASSWORD` it is open to anyone who can reach the server. Clients must be able to send a custom header; OAuth is not supported.
 
 ---
 
@@ -65,34 +71,34 @@ Pipeline runs are not exposed, so an agent cannot trigger LLM spend. The endpoin
 Copy `.env.example` to `.env` and enable only what you want:
 
 ### $0 Free Upgrades
-- **Auto AI Synthesis:** `GEMINI_API_KEY` (Google AI Studio free tier), `OPENROUTER_API_KEY` (free models), or local `OLLAMA_MODEL`
+- **Other LLM providers:** `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or a local `OLLAMA_MODEL`
 - **Extra Free APIs:** `GITHUB_TOKEN`, `SAM_GOV_API_KEY`, `REGULATIONS_GOV_API_KEY`, `YOUTUBE_API_KEY`
 - **Free Push Digests:** `DISCORD_WEBHOOK_URL`, `SLACK_WEBHOOK_URL`, or `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`
 
-### LLM Cost Controls (~$9–$11/mo Recommended Setup)
-- `LLM_EXTRACT_MODEL` (`openai/gpt-4.1-mini`) / `LLM_SYNTH_MODEL` & `LLM_CRITIC_MODEL` (`anthropic/claude-sonnet-4`) — use a fast cheap model for bulk extraction & cluster auditing, and a frontier model only for the top dossiers & independent adversarial critic
-- `LLM_EMBED_MODEL` — on Cloudflare Workers, embeddings automatically use the **$0 free Workers AI binding** (`@cf/baai/bge-base-en-v1.5`); locally, defaults to `openai/text-embedding-3-small` when an API key is set or clean TF-IDF at $0
-- **Delta caching** — unchanged clusters (`cluster_hash`) skip re-synthesis and critic LLM calls automatically, cutting recurring run costs by 50–70%
-- `LLM_EXTRACT_MODE=heuristic` — keep extraction at $0 and pay only for synthesis
-- `MAX_LLM_CALLS_PER_RUN` (default `90`) — hard per-run cap across extraction, auditing, synthesis, and critic; anything over budget falls back cleanly to the $0 heuristic/prompt pack
-- Transient LLM failures (429/5xx/timeouts) retry with exponential backoff + jitter; deterministic 4xx errors fail fast without burning credits
+### LLM Models and Costs
+- Defaults on OpenRouter: `anthropic/claude-haiku-5.5` reads and groups, `anthropic/claude-sonnet-5.6` writes, `anthropic/claude-opus-5.6` attacks. Change them with `LLM_EXTRACT_MODEL`, `LLM_SYNTH_MODEL` and `LLM_CRITIC_MODEL`
+- Every run first checks that the models still exist. A retired one is replaced by a fallback and reported on the dashboard
+- A first full run cost $1.01 on 31 December 2026 (664 items, 10 ideas). Later runs mostly pay for new items and changed problems
+- `MAX_LLM_COST_PER_RUN_USD` (default `1.5`) stops a run at this cost; only OpenRouter reports costs. `MAX_LLM_CALLS_PER_RUN` (default `160`) works with every provider. What is left over waits for the next run
+- `LLM_EMBED_MODEL` is only used when the LLM cannot group: on Cloudflare the free Workers AI model, elsewhere `openai/text-embedding-3-small`
+- Transient failures (429, 5xx, timeouts) are retried with backoff; other 4xx errors fail at once
 
 ### Optional $0 Free-Tier / Pay-As-You-Go Power-Ups
-- `SERPER_API_KEY` — 2,500 free Google queries, then ~$1/1,000 (G2/Capterra/Shopify/Canny/Reddit pain-dorks + live SERP saturation check)
-- `APIFY_TOKEN` — $5/mo free platform credit (`apify_b2b_reviews` pulls G2/Capterra/Trustpilot 1–3★ B2B reviews within the free tier)
+- `SERPER_API_KEY` — 2,500 free Google queries, then ~$1/1,000. Finds complaints on Reddit, G2, Capterra and Trustpilot, searches for competitors, and checks quotes from pages that block the radar. The most useful extra key
+- `APIFY_TOKEN` — reads the results of review actors that you schedule in the Apify console, for example for G2 or Trustpilot. The radar starts none itself. $5/mo free platform credit
 - `TWITTERAPI_IO_KEY` — ~$0.15 per 1,000 tweets (33× cheaper than X official API)
 - `EXA_API_KEY` — ~2,500 free Lite semantic searches/month
 
 ---
 
-## Deploy to Cloudflare Workers + D1 + Workflows + Workers AI (~$9–$11/mo)
+## Deploy to Cloudflare Workers + D1 + Workflows + Workers AI
 
 Signal Radar runs natively on Cloudflare with **zero servers or persistent volumes to manage**:
 - **Workers + Hono** (`src/worker.ts`) serves the Morning Tear-Sheet dashboard and REST API globally over HTTPS
-- **Cloudflare D1** (`migrations/0001_init.sql` + `migrations/0002_quality_engine.sql`) stores raw signals, JTBD atoms, cached embeddings, clusters, longitudinal dossiers, watchlists, idea lens, and source overrides
-- **Cloudflare Workers AI** (`env.AI`) computes `@cf/baai/bge-base-en-v1.5` semantic embeddings inside the $0 daily free allowance
+- **Cloudflare D1** (`migrations/`) stores raw items, checked statements, themes, dossiers, product prices, stage results, watchlists, idea lens, and source overrides
+- **Cloudflare Workers AI** (`env.AI`) computes embeddings for the fallback grouping inside the free daily allowance
 - **Cloudflare Workflows** (`src/workflow.ts`) executes the multi-minute pipeline in durable, auto-retried steps (`collect` → `extract` → `triangulate` → `synthesize` + `critic`)
-- **Cron Triggers** (`wrangler.jsonc`) runs **Mon / Wed / Fri at `08:00 UTC`** (`0 8 * * 1,3,5`), keeping OpenRouter spend around ~$4–$6/mo on top of the $5/mo Workers Paid plan
+- **Cron Triggers** (`wrangler.jsonc`) runs **Mon / Wed / Fri at `08:00 UTC`** (`0 8 * * MON,WED,FRI`). At about $1 a run that is up to $13 a month for the models, plus $5 for Workers Paid. Use day names: Cloudflare counts Sunday as 1, unlike most cron tools
 
 ```bash
 # 1. Authenticate Wrangler (once)
@@ -101,7 +107,7 @@ npx wrangler login
 # 2. Create the D1 database (skip if already created) and paste database_id into wrangler.jsonc
 npx wrangler d1 create signal-radar
 
-# 3. Apply D1 migrations remotely (0001_init.sql + 0002_quality_engine.sql)
+# 3. New database only: apply the migrations
 npm run cf:migrate:remote
 
 # 4. Set required secrets (never stored in wrangler.jsonc)
@@ -116,6 +122,10 @@ npx wrangler secret put DISCORD_WEBHOOK_URL   # or TELEGRAM_BOT_TOKEN + TELEGRAM
 # 5. Deploy Worker + Workflow + Workers AI binding + Mon/Wed/Fri Cron Trigger
 npm run cf:deploy
 ```
+
+**Updating an existing deployment:** just deploy. The Worker adds the new tables itself on its first request. Do not run step 3 when `npx wrangler d1 migrations list signal-radar --remote` shows migrations as pending although their tables exist: 0002 would fail on columns that are already there. After the first successful run, old ideas whose evidence was never checked move to quarantine; you can restore them. Shortlisted and dismissed ideas stay as they are.
+
+Some sites answer an ordinary server but not Cloudflare: in December 2026 this was true for the App Store, Stack Exchange, SEC and OpenAlex. Run the radar on a server or your own computer if you need them. The dashboard and `npm run doctor` show which sources return nothing, and why.
 
 Local Cloudflare dev (Miniflare D1 + Workflows):
 ```bash

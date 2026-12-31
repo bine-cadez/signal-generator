@@ -1,10 +1,11 @@
+import { promises as dns } from "node:dns";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig, type AppConfig } from "../src/config.js";
 import { createSqliteDriver, openDatabase } from "../src/db/client.js";
 import { SignalRepository } from "../src/db/repository.js";
 import { createApp } from "../src/server/app.js";
 import { fetchText } from "../src/utils/http.js";
-import { checkPublicHttpUrl, isBlockedIp } from "../src/utils/net.js";
+import { checkPublicHttpUrl, checkPublicHttpUrlResolved, isBlockedIp } from "../src/utils/net.js";
 
 function makeApp(overrides: Partial<AppConfig> = {}) {
   const db = openDatabase(":memory:");
@@ -144,6 +145,33 @@ describe("SSRF protection on POST /api/watch-targets", () => {
     expect(isBlockedIp("ff02::1")).toBe(true);
     expect(checkPublicHttpUrl("https://example.com./x").ok).toBe(true);
     expect(checkPublicHttpUrl("http://localhost./").ok).toBe(false);
+  });
+});
+
+describe("where a hostname leads", () => {
+  const lookup = vi.mocked(dns.lookup as unknown as () => Promise<Array<{ address: string; family: number }>>);
+  const reason = async () => {
+    const result = await checkPublicHttpUrlResolved("https://forum.example.com/t/1", 20);
+    return result.ok ? null : result.reason;
+  };
+
+  it("is refused when the address is private, and also when nobody can tell", async () => {
+    expect(await reason()).toBeNull();
+    lookup.mockResolvedValueOnce([{ address: "93.184.215.14", family: 4 }, { address: "169.254.169.254", family: 4 }]);
+    // The address itself is nobody's business
+    expect(await reason()).toBe("Hostname forum.example.com leads to an address that is not public");
+    lookup.mockRejectedValueOnce(new Error("getaddrinfo ENOTFOUND"));
+    expect(await reason()).toBe("Hostname forum.example.com could not be resolved");
+    lookup.mockReturnValueOnce(new Promise(() => {}));
+    expect(await reason()).toBe("Hostname forum.example.com could not be resolved");
+  });
+
+  it("is asked before anything is sent", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    lookup.mockResolvedValueOnce([{ address: "10.0.0.7", family: 4 }]);
+    await expect(fetchText("https://forum.example.com/t/1", { publicOnly: true })).rejects.toThrow(/Blocked unsafe URL/);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
   });
 });
 

@@ -24,10 +24,10 @@ export const atsJobBoardsCollector: Collector = {
     estimatedCostNote: "$0 — unauthenticated public JSON endpoints (prioritizes manual/repeatable ops roles)",
     description:
       "Extracts ops, compliance, billing, and automation job specs with salary bands showing manual workflows companies pay $100k+ to handle",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
-  async collect({ config, repo, maxItems }) {
+  async collect({ config, repo, maxItems, reportIssue }) {
     const customTargets = (await repo.listWatchTargets("ats_company")).map((t) => {
       const [ats, slug] = t.target.split(":");
       return {
@@ -156,8 +156,8 @@ export const atsJobBoardsCollector: Collector = {
             });
           }
         }
-      } catch {
-        // Ignore single board failure
+      } catch (error) {
+        reportIssue(error);
       }
     });
 
@@ -173,7 +173,7 @@ export const remoteOkJobsCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — public RemoteOK JSON API (prioritizes repeatable ops & automation spend)",
     description: "Filters remote roles with salary bands toward ops, finance, compliance, RevOps & workflow automation work",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -231,7 +231,7 @@ export const arbeitnowJobsCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — public Arbeitnow JSON API (filtered to software-shaped operational work)",
     description: "Captures European ops, compliance, finance, logistics & SMB roles showing automatable human bottlenecks",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {

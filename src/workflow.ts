@@ -1,7 +1,7 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import type { CloudflareEnv, SignalWorkflowPayload } from "./cf-env.js";
 import { loadConfig } from "./config.js";
-import { createD1Driver } from "./db/d1.js";
+import { openD1 } from "./db/d1.js";
 import { SignalRepository } from "./db/repository.js";
 import { executeSignalWorkflowSteps, type WorkflowRunOutput, type WorkflowStepRunner } from "./pipeline/workflow-runner.js";
 
@@ -12,14 +12,14 @@ import { executeSignalWorkflowSteps, type WorkflowRunOutput, type WorkflowStepRu
 export class SignalPipelineWorkflow extends WorkflowEntrypoint<CloudflareEnv, SignalWorkflowPayload> {
   async run(event: WorkflowEvent<SignalWorkflowPayload>, step: WorkflowStep): Promise<WorkflowRunOutput> {
     const config = loadConfig(this.env);
-    const repo = new SignalRepository(createD1Driver(this.env.DB));
+    const repo = new SignalRepository(await openD1(this.env.DB));
 
     const runner: WorkflowStepRunner = {
       async do<T>(name: string, callback: () => Promise<T>): Promise<T> {
         // Cloudflare WorkflowStep.do accepts serializable JSON returns; wrap retries sensibly
         return (await step.do(
           name,
-          { retries: { limit: 2, delay: "5 seconds", backoff: "exponential" }, timeout: "5 minutes" },
+          { retries: { limit: 2, delay: "5 seconds", backoff: "exponential" }, timeout: "15 minutes" },
           callback as () => Promise<never>,
         )) as T;
       },

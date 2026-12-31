@@ -97,7 +97,7 @@ describe("Async background jobs", () => {
     expect(finished.status).toBe("completed");
     expect(finished.phase).toBe("done");
     expect(finished.finishedAt).toBeTruthy();
-    expect(finished.summary).toMatch(/atoms/);
+    expect(finished.summary).toMatch(/^1 signals kept/);
 
     const overview = (await (await app.request("/api/overview")).json()) as { currentJob: unknown; lastJob: JobState };
     expect(overview.currentJob).toBeNull();

@@ -11,7 +11,7 @@ export const federalRegisterCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — official unauthenticated Federal Register JSON API",
     description: "Daily US agency rules & proposed mandates (EPA, SEC, HHS/CMS, FAA, FTC, FinCEN) creating forced compliance markets",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -61,7 +61,7 @@ export const regulationsGovCollector: Collector = {
     requiredEnv: ["REGULATIONS_GOV_API_KEY"],
     estimatedCostNote: "$0 — instant free API key from api.data.gov",
     description: "Public comment dockets where businesses detail exact operational compliance burdens on proposed federal rules",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: (cfg) => Boolean(cfg.regulationsGovApiKey),
   async collect({ config, maxItems }) {

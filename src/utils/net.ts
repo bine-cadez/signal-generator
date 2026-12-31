@@ -148,46 +148,38 @@ export function checkPublicHttpUrl(raw: string): UrlSafetyResult {
   return { ok: true, url };
 }
 
-/**
- * Best-effort DNS lookup:
- * - On Node.js: uses `node:dns` (dynamically imported) to reject hostnames resolving to private IPs.
- * - On Cloudflare Workers: Cloudflare's edge egress already blocks private/RFC1918/metadata IPs, so
- *   we fall back cleanly to the synchronous URL/IP validation above.
- */
-async function lookupAddressesNode(host: string, timeoutMs: number): Promise<string[]> {
-  const isWorkers = typeof navigator !== "undefined" && /Cloudflare-Workers/i.test(navigator.userAgent || "");
-  if (isWorkers) return [];
+/** The addresses of a hostname. Empty when it has none, or when the lookup fails or takes too long. */
+async function lookupAddresses(host: string, timeoutMs: number): Promise<string[]> {
+  const { promises: dns } = await import("node:dns");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooLong = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("The lookup took too long")), timeoutMs);
+  });
   try {
-    const dnsMod = await import("node:dns");
-    if (!dnsMod?.promises?.lookup) return [];
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const rows = await Promise.race([
-      dnsMod.promises.lookup(host, { all: true, verbatim: true }).catch(() => [] as Array<{ address: string }>),
-      new Promise<Array<{ address: string }>>((resolve) => {
-        timer = setTimeout(() => resolve([]), timeoutMs);
-        if (typeof (timer as { unref?: () => void }).unref === "function") {
-          (timer as { unref: () => void }).unref();
-        }
-      }),
-    ]);
-    if (timer) clearTimeout(timer);
+    const rows = await Promise.race([dns.lookup(host, { all: true, verbatim: true }), tooLong]);
     return rows.map((r) => r.address);
   } catch {
     return [];
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-export async function checkPublicHttpUrlResolved(raw: string, timeoutMs = 2_000): Promise<UrlSafetyResult> {
+/**
+ * The same check, and the hostname must not lead to a private address. When nobody can tell where it leads,
+ * the URL is refused: a slow lookup must not open the way to the internal network.
+ *
+ * Cloudflare Workers cannot reach private networks, so there is nothing to look up.
+ */
+export async function checkPublicHttpUrlResolved(raw: string, timeoutMs = 5_000): Promise<UrlSafetyResult> {
   const basic = checkPublicHttpUrl(raw);
   if (!basic.ok) return basic;
-  let host = basic.url.hostname;
-  if (host.startsWith("[")) host = host.slice(1, -1);
-  if (isIP(host)) return basic;
+  const host = basic.url.hostname;
+  const isWorkers = typeof navigator !== "undefined" && /Cloudflare-Workers/i.test(navigator.userAgent || "");
+  if (isWorkers || isIP(host.replace(/^\[|\]$/g, ""))) return basic;
 
-  const addresses = await lookupAddressesNode(host, timeoutMs);
-  const blocked = addresses.find((addr) => isBlockedIp(addr));
-  if (blocked) {
-    return { ok: false, reason: `Hostname ${host} resolves to non-public address ${blocked}` };
-  }
+  const addresses = await lookupAddresses(host, timeoutMs);
+  if (addresses.length === 0) return { ok: false, reason: `Hostname ${host} could not be resolved` };
+  if (addresses.some(isBlockedIp)) return { ok: false, reason: `Hostname ${host} leads to an address that is not public` };
   return basic;
 }

@@ -8,9 +8,10 @@ import {
   createStageLlmClients,
   LlmBudgetExceededError,
 } from "../src/llm/provider.js";
-import { extractSignals } from "../src/pipeline/extractor.js";
+import { extractSignals, requeueUnreviewedItems } from "../src/pipeline/extractor.js";
 import { runFullPipeline } from "../src/pipeline/runner.js";
 import { fetchText, HttpError, parseRetryAfter } from "../src/utils/http.js";
+import { llmConfig, memoryRepo, reviews, stubLlm } from "./fixtures.js";
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
@@ -85,12 +86,12 @@ describe("Split extract/synth models, extract mode, and per-run LLM budget", () 
     return { ...loadConfig(), serperApiKey: undefined };
   }
 
-  it("defaults both stage models to LLM_MODEL and MAX_LLM_CALLS_PER_RUN to 80", () => {
+  it("defaults both stage models to LLM_MODEL and MAX_LLM_CALLS_PER_RUN to 160", () => {
     const config = openRouterConfig({});
     expect(config.llmExtractModel).toBe("base/model");
     expect(config.llmSynthModel).toBe("base/model");
     expect(config.llmExtractMode).toBe("auto");
-    expect(config.maxLlmCallsPerRun).toBe(80);
+    expect(config.maxLlmCallsPerRun).toBe(160);
   });
 
   it("routes extraction and synthesis to their own models", async () => {
@@ -117,6 +118,12 @@ describe("Split extract/synth models, extract mode, and per-run LLM budget", () 
     await clients.synth.completeJson("sys", "user");
     expect(models).toEqual(["cheap/extractor", "smart/synth"]);
     expect(clients.budget.used).toBe(2);
+  });
+
+  it("uses OLLAMA_MODEL whether the provider is named or only found", () => {
+    for (const env of [{ OLLAMA_MODEL: "qwen3" }, { OLLAMA_MODEL: "qwen3", LLM_PROVIDER: "ollama" }]) {
+      expect(loadConfig(env)).toMatchObject({ llmProvider: "ollama", llmExtractModel: "qwen3", llmCriticModel: "qwen3" });
+    }
   });
 
   it("LLM_EXTRACT_MODE=heuristic keeps extraction at $0 while synthesis stays on the LLM", async () => {
@@ -176,7 +183,7 @@ describe("Split extract/synth models, extract mode, and per-run LLM budget", () 
     );
     const report = await runFullPipeline(config, repo, {
       skipCollect: true,
-      topClusters: 2,
+      maxBriefs: 2,
       llmClients: createStageLlmClients(config, createLlmBudget(config.maxLlmCallsPerRun)),
     });
     expect(report.llm.callsUsed).toBeLessThanOrEqual(3);
@@ -206,6 +213,43 @@ describe("Split extract/synth models, extract mode, and per-run LLM budget", () 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(bodies[0].response_format).toBeDefined();
     expect(bodies[1].response_format).toBeUndefined();
+    // It is remembered, so the next call does not pay for the same refusal
+    await client.completeJson("sys", "user");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("charges every attempt, and one that timed out like the dearest reply so far", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const reply = (cost: number) => jsonResponse({ choices: [{ message: { content: "{}" } }], usage: { cost } });
+    const timeout = () => new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(reply(0.04))
+      .mockResolvedValueOnce(jsonResponse({}, 503))
+      .mockResolvedValueOnce(reply(0.02))
+      .mockRejectedValueOnce(timeout())
+      .mockResolvedValueOnce(reply(0.01))
+      .mockRejectedValue(timeout());
+    vi.stubGlobal("fetch", fetchMock);
+    const stored: Array<[number, number]> = [];
+    const budget = createLlmBudget(20);
+    budget.onSpend = async () => void stored.push([budget.used, Math.round(budget.costUsd * 100)]);
+    const client = createLlmClient(openRouterConfig({}), { budget });
+    const ask = async () => {
+      const answer = client.completeJson("sys", "user").catch((e: Error) => e.name);
+      await vi.runAllTimersAsync();
+      return answer;
+    };
+    try {
+      expect([await ask(), await ask(), await ask()]).toEqual([{}, {}, {}]);
+      expect(stored).toEqual([[1, 4], [2, 4], [3, 6], [4, 10], [5, 11]]);
+      // A second timeout is not worth a third attempt
+      expect(await ask()).toBe("TimeoutError");
+      expect(stored.slice(5)).toEqual([[6, 15], [7, 19]]);
+      expect(fetchMock).toHaveBeenCalledTimes(7);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not retry other 400s and surfaces extraction failures as warnings + heuristic fallback", async () => {
@@ -234,6 +278,35 @@ describe("Split extract/synth models, extract mode, and per-run LLM budget", () 
     expect(res.mode).toBe("heuristic");
     expect(res.warnings[0]).toMatch(/HTTP 400/);
     expect(warn).toHaveBeenCalled();
+  });
+
+  it("takes a request that customers voted for as theirs, whoever wrote it down", async () => {
+    const repo = memoryRepo();
+    await repo.insertRawItems(reviews(1, { source: "idea_boards", metadata: { anchor: "platform:jira", votes: 60, thread: "idea:X-1" } }));
+    stubLlm({ extract: (user) => ({ atoms: (JSON.parse(user) as { items: Array<{ rawItemId: number; body: string }> }).items.map((i) => ({ rawItemId: i.rawItemId, isActionable: true, speakerRole: "vendor", quoteEvidence: i.body })) }) });
+    await extractSignals(repo, createStageLlmClients(llmConfig()).extract);
+    const [atom] = await repo.listSignalAtoms({ limit: 5 });
+    expect(atom.evidence).toMatchObject({ speaker: "observer", kind: "request", votes: 60, verified: true });
+  });
+
+  it("reads an item again that the model left out, but never a sales pitch", async () => {
+    const repo = memoryRepo();
+    const [review] = reviews(1);
+    const pitch = { ...review, source: "idea_boards", externalId: "pitch", body: "Our app already exports weekend hours. Try it and tell us what you think." };
+    await repo.insertRawItems([review, pitch]);
+    stubLlm({
+      extract: (user) => ({
+        atoms: (JSON.parse(user) as { items: Array<{ rawItemId: number; where: string }> }).items
+          .filter((item) => item.where === "idea_boards")
+          .map((item) => ({ rawItemId: item.rawItemId, isActionable: true, speakerRole: "vendor" })),
+      }),
+    });
+    const { extract } = createStageLlmClients(llmConfig());
+    await extractSignals(repo, extract);
+    expect(await repo.getUnprocessedRawItems()).toEqual([]);
+
+    await requeueUnreviewedItems(repo, extract);
+    expect((await repo.getUnprocessedRawItems()).map((r) => r.source)).toEqual([review.source]);
   });
 
   it("re-queues heuristic atoms for LLM re-extraction", async () => {

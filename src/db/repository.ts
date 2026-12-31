@@ -1,22 +1,34 @@
 import {
   DEFAULT_IDEA_LENS,
   type AlternativeWedge,
+  type AtomEvidence,
   type BuyerType,
   type CollectorRunRecord,
   type CollectorRunResult,
   type CollectorYieldStat,
+  type EvidenceAssessment,
+  type EvidenceKind,
   type IdeaLens,
+  type MarketProduct,
   type MarketState,
+  type MoneyLevel,
   type OpportunityDossier,
   type OpportunityScorecard,
   type OpportunityStatus,
   type PainFrequency,
   type PillarId,
+  type PipelineStage,
+  type PricingModel,
   type RawItemInput,
   type RawItemRecord,
   type SignalAtomInput,
   type SignalAtomRecord,
   type SignalVector,
+  type SpeakerRole,
+  type StageResult,
+  type StageResultInput,
+  type StageVerdict,
+  type ThemeCheck,
   type TriangulatedCluster,
   type ValidationStep,
   type WatchTarget,
@@ -43,6 +55,51 @@ export interface StoredJobRecord {
 export interface ListOpportunitiesOptions {
   limit?: number;
   status?: OpportunityStatus | "visible" | "all";
+  /** Only those whose problem passed every evidence check (true) or missed at least one (false). */
+  proven?: boolean;
+  /** Only those with a statement from this day (YYYY-MM-DD) or later. */
+  newestSince?: string;
+}
+
+/** A stored problem with the statements that show demand for it. */
+export interface KnownProblem {
+  opportunityKey: string;
+  name: string;
+  /** Raw item ids. */
+  statements: number[];
+  /** Established: its statements stay together from run to run, and new ones are added to them. */
+  keep: boolean;
+  /** Its statements turned out to describe different problems. */
+  incoherent: boolean;
+  /** Shown as an idea or as a proven problem now, so its evidence has to be checked in every run. */
+  listed: boolean;
+  dismissed: boolean;
+}
+
+/** A paid product with its latest numbers, and how many reviews it gained since it was first seen. */
+export interface PaidProduct extends MarketProduct {
+  firstSeenOn: string;
+  reviewsGained: number;
+}
+
+/** Evidence columns are renamed because `raw_item_id` exists in both tables. */
+const ATOM_COLUMNS = `a.*, e.kind AS ev_kind, e.money_level AS ev_money_level, e.quote AS ev_quote, e.proof AS ev_proof,
+  e.verified AS ev_verified, e.speaker AS ev_speaker, e.voice AS ev_voice, e.origin AS ev_origin, e.anchor AS ev_anchor,
+  e.thread AS ev_thread, e.votes AS ev_votes, e.request_note AS ev_request_note, e.settled AS ev_settled`;
+const ATOM_TABLES = "signal_atoms a LEFT JOIN atom_evidence e ON e.raw_item_id = a.raw_item_id";
+/** The same rule as isDemand() in src/pipeline/evidence.ts. */
+const IS_DEMAND = "(e.verified = 1 AND e.speaker <> 'vendor' AND (e.votes > 0 OR (e.speaker <> 'observer' AND e.money_level > 0)))";
+
+/** Start of the reason on ideas that were hidden because their evidence fell short. They come back once it holds up again. */
+export const NOT_ENOUGH_EVIDENCE = "Not enough evidence: ";
+
+const OPPORTUNITY_SELECT = `SELECT o.*, oe.raw_item_ids_json, oe.assessment_json
+  FROM opportunities o LEFT JOIN opportunity_evidence oe ON oe.opportunity_key = o.opportunity_key`;
+
+/** Feeds send dates as "Wed, 22 Jul 2026 09:15:00 +0000"; stored dates are compared as text. */
+function isoDate(text: string | undefined): string {
+  const time = text ? Date.parse(text) : Number.NaN;
+  return new Date(Number.isFinite(time) ? time : Date.now()).toISOString();
 }
 
 export class SignalRepository {
@@ -67,7 +124,7 @@ export class SignalRepository {
         item.body.slice(0, 8000),
         item.url,
         item.author ?? null,
-        item.publishedAt ?? new Date().toISOString(),
+        isoDate(item.publishedAt),
         item.engagementScore ?? 0,
         item.industryHint ?? null,
         JSON.stringify(item.metadata ?? {}),
@@ -75,6 +132,84 @@ export class SignalRepository {
     }));
     const results = await this.db.batch(statements);
     return results.reduce((sum, r) => sum + (r.changes > 0 ? 1 : 0), 0);
+  }
+
+  /** Which of these items are stored already. */
+  async listKnownItems(source: string, externalIds: string[]): Promise<Set<string>> {
+    const known = new Set<string>();
+    for (const part of chunk(externalIds, 80)) {
+      const rows = await this.db.all<{ external_id: string }>(
+        `SELECT external_id FROM raw_items WHERE source = ? AND external_id IN (${part.map(() => "?").join(",")})`,
+        [source, ...part],
+      );
+      for (const r of rows) known.add(r.external_id);
+    }
+    return known;
+  }
+
+  /** Open requests with votes that are stored, those checked longest ago first. */
+  async listRequestIds(source: string, publishedSince: string): Promise<string[]> {
+    const rows = await this.db.all<{ external_id: string }>(
+      `SELECT external_id FROM raw_items
+       WHERE source = ? AND discarded = 0 AND published_at >= ?
+         AND json_extract(metadata_json, '$.votes') IS NOT NULL AND json_extract(metadata_json, '$.settled') IS NULL
+       ORDER BY collected_at, id`,
+      [source, publishedSince],
+    );
+    return rows.map((r) => r.external_id);
+  }
+
+  /** Bring stored requests up to date: votes, the date of the newest customer post, and what the vendor says. */
+  async updateRequests(items: RawItemInput[]): Promise<void> {
+    const atomOf = "raw_item_id = (SELECT id FROM raw_items WHERE source = ? AND external_id = ?)";
+    await this.db.batch(
+      items.flatMap((item): SqlStatement[] => {
+        const key = [item.source, item.externalId];
+        const { votes, requestNote, settled } = (item.metadata ?? {}) as { votes?: number; requestNote?: string; settled?: string };
+        return [
+          {
+            sql: `UPDATE raw_items SET title = ?, published_at = ?, engagement_score = ?, metadata_json = ?, collected_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+              WHERE source = ? AND external_id = ?`,
+            params: [item.title.slice(0, 600), isoDate(item.publishedAt), item.engagementScore ?? 0, JSON.stringify(item.metadata ?? {}), ...key],
+          },
+          { sql: `UPDATE signal_atoms SET published_at = ? WHERE ${atomOf}`, params: [isoDate(item.publishedAt), ...key] },
+          {
+            sql: `UPDATE atom_evidence SET votes = ?, request_note = ?, settled = ? WHERE ${atomOf}`,
+            params: [votes ?? 0, requestNote ?? null, settled ?? null, ...key],
+          },
+        ];
+      }),
+    );
+  }
+
+  /** Stop counting a request, for example because it is gone from its board. */
+  async settleRequest(source: string, externalId: string, reason: string): Promise<void> {
+    await this.db.batch([
+      { sql: "UPDATE raw_items SET metadata_json = json_set(metadata_json, '$.settled', ?) WHERE source = ? AND external_id = ?", params: [reason, source, externalId] },
+      { sql: "UPDATE atom_evidence SET settled = ? WHERE raw_item_id = (SELECT id FROM raw_items WHERE source = ? AND external_id = ?)", params: [reason, source, externalId] },
+    ]);
+  }
+
+  /**
+   * Older versions stored the dates of feeds as "Wed, 22 Jul 2026 09:15:00 +0000". Compared as text, such an
+   * item is newer than everything else. A date that nobody can read counts as very old.
+   */
+  async convertFeedDates(): Promise<number> {
+    let converted = 0;
+    for (const table of ["raw_items", "signal_atoms"]) {
+      const rows = await this.db.all<{ id: number; published_at: string }>(
+        `SELECT id, published_at FROM ${table} WHERE published_at NOT GLOB '[0-9][0-9][0-9][0-9]-*' LIMIT 5000`,
+      );
+      const iso = (text: string) => new Date(Date.parse(text) || 0).toISOString();
+      await this.db.batch(rows.map((r) => ({ sql: `UPDATE ${table} SET published_at = ? WHERE id = ?`, params: [iso(r.published_at), r.id] })));
+      converted += rows.length;
+    }
+    return converted;
+  }
+
+  async getRawItem(source: string, externalId: string): Promise<RawItemRecord | null> {
+    const row = await this.db.get<Record<string, unknown>>("SELECT * FROM raw_items WHERE source = ? AND external_id = ?", [source, externalId]);
+    return row ? mapRawItem(row) : null;
   }
 
   async getUnprocessedRawItems(limit = 300): Promise<RawItemRecord[]> {
@@ -114,6 +249,26 @@ export class SignalRepository {
        SET processed = 0, discarded = 0, discard_reason = NULL
        WHERE processed = 1
          AND id IN (SELECT raw_item_id FROM signal_atoms WHERE extraction_mode = 'heuristic')`,
+    );
+    return res.changes;
+  }
+
+  /**
+   * Queue items again that no LLM has read yet, or that were read before evidence was graded.
+   * Newest first. A sales pitch stays one, so it is not read twice.
+   */
+  async requeueUnreviewed(sources: readonly string[], publishedSince: string, limit: number): Promise<number> {
+    const res = await this.db.run(
+      `UPDATE raw_items SET processed = 0 WHERE id IN (
+         SELECT r.id FROM raw_items r
+         JOIN signal_atoms a ON a.raw_item_id = r.id
+         LEFT JOIN atom_evidence e ON e.raw_item_id = r.id
+         WHERE r.processed = 1 AND (a.extraction_mode = 'heuristic' OR e.raw_item_id IS NULL)
+           AND COALESCE(e.speaker, '') <> 'vendor' AND r.published_at >= ? AND r.source IN (${sources.map(() => "?").join(",")})
+         ORDER BY r.published_at DESC
+         LIMIT ?
+       )`,
+      [publishedSince, ...sources, limit],
     );
     return res.changes;
   }
@@ -177,13 +332,40 @@ export class SignalRepository {
         (a.jobToBeDone || "").slice(0, 220),
         (a.brokenConstraint || "").slice(0, 220),
         (a.currentWorkaround || "").slice(0, 220),
-        a.buyerType || "b2b_smb",
-        a.painFrequency || "weekly",
+        a.buyerType || "unknown",
+        a.painFrequency || "unknown",
         (a.jurisdiction || "global").slice(0, 40),
       ],
     }));
+    for (const { rawItemId, evidence: e } of atoms) {
+      if (!e) continue;
+      statements.push({
+        sql: `INSERT OR REPLACE INTO atom_evidence
+          (raw_item_id, kind, money_level, quote, proof, verified, speaker, voice, origin, anchor, thread, votes, request_note, settled)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        params: [
+          rawItemId, e.kind, e.moneyLevel, e.quote, e.proof, e.verified ? 1 : 0, e.speaker, e.voice, e.origin,
+          e.anchor, e.thread, e.votes, e.requestNote, e.settled,
+        ],
+      });
+    }
     await this.db.batch(statements);
     return atoms.length;
+  }
+
+  /**
+   * The newest graded atoms since a date: statements that show demand, or everything else (news, launches,
+   * job ads, sales pitches and statements that nobody has checked).
+   */
+  async listThemeAtoms(what: "demand" | "context", publishedSince: string, limit: number): Promise<SignalAtomRecord[]> {
+    const rows = await this.db.all<Record<string, unknown>>(
+      `SELECT ${ATOM_COLUMNS} FROM ${ATOM_TABLES}
+       WHERE e.raw_item_id IS NOT NULL AND a.published_at >= ? AND ${what === "demand" ? IS_DEMAND : `NOT ${IS_DEMAND}`}
+       ORDER BY a.published_at DESC, a.raw_item_id DESC
+       LIMIT ?`,
+      [publishedSince, limit],
+    );
+    return rows.map(mapAtom);
   }
 
   async listSignalAtoms(filters?: {
@@ -221,7 +403,7 @@ export class SignalRepository {
     params.push(limit);
 
     const rows = await this.db.all<Record<string, unknown>>(
-      `SELECT * FROM signal_atoms
+      `SELECT ${ATOM_COLUMNS} FROM ${ATOM_TABLES}
        ${where}
        ORDER BY urgency_score DESC, created_at DESC
        LIMIT ?`,
@@ -231,15 +413,21 @@ export class SignalRepository {
   }
 
   async getAtomsByIds(ids: number[]): Promise<SignalAtomRecord[]> {
-    if (ids.length === 0) return [];
+    return this.findAtoms("a.id", ids);
+  }
+
+  /** Raw item ids stay the same when an item is read again; atom ids do not. */
+  async getAtomsByRawItemIds(rawItemIds: number[]): Promise<SignalAtomRecord[]> {
+    return this.findAtoms("a.raw_item_id", rawItemIds);
+  }
+
+  private async findAtoms(column: "a.id" | "a.raw_item_id", ids: number[]): Promise<SignalAtomRecord[]> {
     const results: SignalAtomRecord[] = [];
     // Chunk below D1's 100 bound-parameter limit per statement
-    for (let i = 0; i < ids.length; i += 80) {
-      const slice = ids.slice(i, i + 80);
-      const placeholders = slice.map(() => "?").join(",");
+    for (const part of chunk(ids, 80)) {
       const rows = await this.db.all<Record<string, unknown>>(
-        `SELECT * FROM signal_atoms WHERE id IN (${placeholders})`,
-        slice,
+        `SELECT ${ATOM_COLUMNS} FROM ${ATOM_TABLES} WHERE ${column} IN (${part.map(() => "?").join(",")})`,
+        part,
       );
       results.push(...rows.map(mapAtom));
     }
@@ -327,13 +515,38 @@ export class SignalRepository {
       });
     }
     await this.db.batch(statements);
-    return this.listClusters(50);
+    return this.listClusters(clusters.length);
   }
 
-  async listClusters(limit = 30, includeAtoms = false): Promise<TriangulatedCluster[]> {
+  /** Answers of the screening model, kept per set of items so an unchanged theme is not checked twice. */
+  async getThemeChecks(clusterHashes: string[]): Promise<Map<string, ThemeCheck>> {
+    const out = new Map<string, ThemeCheck>();
+    for (const part of chunk(clusterHashes, 80)) {
+      const rows = await this.db.all<Record<string, unknown>>(
+        `SELECT cluster_hash, solvable, stakes, reason AS check_reason, search FROM theme_checks WHERE cluster_hash IN (${part.map(() => "?").join(",")})`,
+        part,
+      );
+      for (const r of rows) out.set(String(r.cluster_hash), mapThemeCheck(r));
+    }
+    return out;
+  }
+
+  async saveThemeChecks(checks: Map<string, ThemeCheck>): Promise<void> {
+    if (checks.size === 0) return;
+    await this.db.batch(
+      [...checks].map(([hash, c]) => ({
+        sql: "INSERT OR REPLACE INTO theme_checks (cluster_hash, solvable, stakes, reason, search) VALUES (?, ?, ?, ?, ?)",
+        params: [hash, c.solvable ? 1 : 0, c.stakes, c.reason, c.search],
+      })),
+    );
+  }
+
+  async listClusters(limit = 30, includeAtoms = false, offset = 0): Promise<TriangulatedCluster[]> {
     const rows = await this.db.all<Record<string, unknown>>(
-      "SELECT * FROM clusters ORDER BY triangulation_score DESC, atom_count DESC LIMIT ?",
-      [limit],
+      `SELECT c.*, t.solvable, t.stakes, t.reason AS check_reason, t.search FROM clusters c
+       LEFT JOIN theme_checks t ON t.cluster_hash = c.cluster_hash
+       ORDER BY c.triangulation_score DESC, c.atom_count DESC, c.id LIMIT ? OFFSET ?`,
+      [limit, offset],
     );
     const clusters = rows.map(mapCluster);
     if (!includeAtoms || clusters.length === 0) return clusters;
@@ -354,14 +567,14 @@ export class SignalRepository {
 
   async getOpportunityByKey(opportunityKey: string): Promise<OpportunityDossier | null> {
     const row = await this.db.get<Record<string, unknown>>(
-      "SELECT * FROM opportunities WHERE opportunity_key = ?",
+      `${OPPORTUNITY_SELECT} WHERE o.opportunity_key = ?`,
       [opportunityKey],
     );
     return row ? mapOpportunity(row) : null;
   }
 
   async getOpportunityById(id: number): Promise<OpportunityDossier | null> {
-    const row = await this.db.get<Record<string, unknown>>("SELECT * FROM opportunities WHERE id = ?", [id]);
+    const row = await this.db.get<Record<string, unknown>>(`${OPPORTUNITY_SELECT} WHERE o.id = ?`, [id]);
     return row ? mapOpportunity(row) : null;
   }
 
@@ -372,7 +585,7 @@ export class SignalRepository {
       const slice = keys.slice(i, i + 80);
       const placeholders = slice.map(() => "?").join(",");
       const rows = await this.db.all<Record<string, unknown>>(
-        `SELECT * FROM opportunities WHERE opportunity_key IN (${placeholders})`,
+        `${OPPORTUNITY_SELECT} WHERE o.opportunity_key IN (${placeholders})`,
         slice,
       );
       for (const r of rows) {
@@ -383,16 +596,8 @@ export class SignalRepository {
     return out;
   }
 
-  async saveOpportunities(
-    dossiers: Array<Omit<OpportunityDossier, "id" | "createdAt">>,
-    replaceExisting = false,
-  ): Promise<OpportunityDossier[]> {
+  async saveOpportunities(dossiers: Array<Omit<OpportunityDossier, "id" | "createdAt">>): Promise<void> {
     const statements: SqlStatement[] = [];
-    if (replaceExisting) {
-      // Preserve user-shortlisted and user-dismissed records even if replaceExisting is passed
-      statements.push({ sql: "DELETE FROM opportunities WHERE status NOT IN ('shortlisted', 'dismissed')" });
-    }
-
     const keys = dossiers.map((d, idx) => d.opportunityKey || `opp-${d.clusterId ?? idx}-${Date.now()}`);
     const existingByKey = await this.listOpportunitiesByKeys(keys);
     const nowIso = new Date().toISOString();
@@ -402,8 +607,15 @@ export class SignalRepository {
       const key = keys[i];
       const prev = existingByKey.get(key);
       const nextScore = Math.max(0, Math.min(100, Math.round(d.convictionScore)));
+      if (d.evidence) statements.push(evidenceStatement(key, d.evidence, d.rawItemIds ?? []));
 
-      if (prev) {
+      if (prev && prev.synthesisMode === "llm" && d.synthesisMode === "dossier_pack") {
+        // A placeholder never replaces a written brief
+        statements.push({
+          sql: "UPDATE opportunities SET cluster_id = ?, runs_seen = runs_seen + 1, last_seen_at = ? WHERE opportunity_key = ?",
+          params: [d.clusterId, nowIso, key],
+        });
+      } else if (prev) {
         // Respect user triage choices (shortlisted / dismissed) across future runs
         const preservedStatus: OpportunityStatus =
           prev.status === "shortlisted" || prev.status === "dismissed" ? prev.status : d.status || "active";
@@ -457,7 +669,7 @@ export class SignalRepository {
             d.monetizationModel,
             d.distributionChannel,
             d.saturationCheck,
-            d.marketState || "open_wedge",
+            d.marketState || "unchecked",
             JSON.stringify(d.namedCompetitors ?? []),
             JSON.stringify(d.devilsAdvocateRisks),
             JSON.stringify(d.evidenceLinks),
@@ -507,7 +719,7 @@ export class SignalRepository {
             d.monetizationModel,
             d.distributionChannel,
             d.saturationCheck,
-            d.marketState || "open_wedge",
+            d.marketState || "unchecked",
             JSON.stringify(d.namedCompetitors ?? []),
             JSON.stringify(d.devilsAdvocateRisks),
             JSON.stringify(d.evidenceLinks),
@@ -534,34 +746,196 @@ export class SignalRepository {
     if (statements.length > 0) {
       await this.db.batch(statements);
     }
-    return this.listOpportunities({ limit: 50, status: "visible" });
   }
 
   /**
-   * Touch an existing cached opportunity (same cluster_hash) without burning an LLM synthesis call.
+   * Record that a theme was seen again, without writing a new brief. An active brief is hidden when its
+   * evidence no longer holds up, and comes back when it does again. One that the user restored has kept the
+   * reason why it was hidden, and stays visible.
    */
   async touchOpportunity(
     opportunityKey: string,
     clusterId: number,
-    evidenceLinks?: OpportunityDossier["evidenceLinks"],
-  ): Promise<OpportunityDossier | null> {
-    const nowIso = new Date().toISOString();
-    if (evidenceLinks && evidenceLinks.length > 0) {
-      await this.db.run(
-        `UPDATE opportunities
-         SET cluster_id = ?, evidence_links_json = ?, runs_seen = runs_seen + 1, last_seen_at = ?
-         WHERE opportunity_key = ?`,
-        [clusterId, JSON.stringify(evidenceLinks), nowIso, opportunityKey],
+    seen: { evidence: EvidenceAssessment; rawItemIds: number[]; /** What the evidence lacks. */ missing?: string },
+  ): Promise<void> {
+    const statements: SqlStatement[] = [
+      {
+        sql: "UPDATE opportunities SET cluster_id = ?, runs_seen = runs_seen + 1, last_seen_at = ? WHERE opportunity_key = ?",
+        params: [clusterId, new Date().toISOString(), opportunityKey],
+      },
+      evidenceStatement(opportunityKey, seen.evidence, seen.rawItemIds),
+    ];
+    const hiddenBefore = "(status = 'quarantined' AND quarantine_reason LIKE ?)";
+    statements.push(
+      seen.missing
+        ? {
+            sql: `UPDATE opportunities SET status = 'quarantined', quarantine_reason = ? WHERE opportunity_key = ? AND ((status = 'active' AND quarantine_reason IS NULL) OR ${hiddenBefore})`,
+            params: [`${NOT_ENOUGH_EVIDENCE}${seen.missing}.`, opportunityKey, `${NOT_ENOUGH_EVIDENCE}%`],
+          }
+        : {
+            sql: `UPDATE opportunities SET status = 'active', quarantine_reason = NULL WHERE opportunity_key = ? AND ${hiddenBefore}`,
+            params: [opportunityKey, `${NOT_ENOUGH_EVIDENCE}%`],
+          },
+    );
+    await this.db.batch(statements);
+  }
+
+  /** Replace what is known about a theme's demand, without touching its brief. */
+  async saveOpportunityEvidence(opportunityKey: string, evidence: EvidenceAssessment, rawItemIds: number[]): Promise<void> {
+    await this.db.batch([evidenceStatement(opportunityKey, evidence, rawItemIds)]);
+  }
+
+  /** Remember which statements belong to stored problems, without judging them again. */
+  async saveOpportunityItems(problems: Array<{ opportunityKey: string; rawItemIds: number[] }>): Promise<void> {
+    await this.db.batch(
+      problems.map((p) => ({
+        sql: "UPDATE opportunity_evidence SET raw_item_ids_json = ? WHERE opportunity_key = ?",
+        params: [JSON.stringify(p.rawItemIds), p.opportunityKey],
+      })),
+    );
+  }
+
+  /**
+   * Stored problems with their statements. A problem is established once enough people have it, a brief was
+   * written or somebody decided about it, unless its statements turned out to describe different problems.
+   */
+  async listKnownProblems(): Promise<KnownProblem[]> {
+    const rows = await this.db.all<Record<string, unknown>>(
+      `SELECT o.opportunity_key, o.title, o.status, o.synthesis_mode,
+         json_extract(oe.assessment_json, '$.problem') AS problem,
+         json_extract(oe.assessment_json, '$.passed') AS passed,
+         json_extract(oe.assessment_json, '$.gates') AS gates_json,
+         (SELECT json_group_array(e.raw_item_id) FROM json_each(oe.raw_item_ids_json) j
+            JOIN atom_evidence e ON e.raw_item_id = j.value WHERE ${IS_DEMAND}) AS statements_json,
+         EXISTS (SELECT 1 FROM json_each(oe.raw_item_ids_json) j
+            JOIN raw_items r ON r.id = j.value WHERE r.source = 'submitted_evidence') AS has_submitted
+       FROM opportunity_evidence oe JOIN opportunities o ON o.opportunity_key = oe.opportunity_key
+       ORDER BY o.status IN ('active', 'shortlisted', 'dismissed') DESC, passed DESC, oe.updated_at DESC
+       LIMIT 1000`,
+    );
+    return rows.map((r) => {
+      const status = String(r.status);
+      const gates = safeJsonParse<EvidenceAssessment["gates"]>(r.gates_json, []);
+      const established =
+        gates.some((g) => g.id === "voices" && g.passed) || r.synthesis_mode === "llm" || status === "shortlisted" || status === "dismissed" || Number(r.has_submitted) === 1;
+      // Not checked is not the same as wrong
+      const incoherent = gates.some((g) => g.id === "coherent" && !g.passed && !g.unchecked);
+      return {
+        opportunityKey: String(r.opportunity_key),
+        name: String(r.problem ?? r.title),
+        statements: safeJsonParse<number[]>(r.statements_json, []),
+        keep: established && !gates.some((g) => g.id === "coherent" && !g.passed),
+        incoherent,
+        listed: status === "active" || status === "shortlisted" || Number(r.passed) === 1,
+        dismissed: status === "dismissed",
+      };
+    });
+  }
+
+  /**
+   * Hide active briefs from before evidence was graded. Shortlisted and dismissed ones stay as they are, and
+   * so does one that was restored after it had been hidden.
+   */
+  async quarantineUngradedBriefs(reason: string): Promise<number> {
+    const res = await this.db.run(
+      `UPDATE opportunities SET status = 'quarantined', quarantine_reason = ?
+       WHERE status = 'active' AND quarantine_reason IS NULL AND opportunity_key NOT IN (SELECT opportunity_key FROM opportunity_evidence)`,
+      [reason],
+    );
+    return res.changes;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Paid products (one snapshot per product and day)
+  // ---------------------------------------------------------------------------
+
+  async saveMarketProducts(products: MarketProduct[]): Promise<void> {
+    if (products.length === 0) return;
+    await this.db.batch(
+      products.map((p) => ({
+        sql: `INSERT OR REPLACE INTO market_products
+          (anchor, observed_on, marketplace, name, url, category, price_from, currency, period, pricing, rating, review_count, unhappy_count, installs)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        params: [
+          p.anchor, p.observedOn, p.marketplace, p.name, p.url, p.category ?? null, p.priceFrom, p.currency, p.period,
+          p.pricing, p.rating, p.reviewCount, p.unhappyCount, p.installs,
+        ],
+      })),
+    );
+  }
+
+  /** Latest snapshot of each product, unhappiest paying customers first. */
+  async listPaidProducts(filter: { anchors?: string[]; marketplace?: string; limit?: number } = {}): Promise<PaidProduct[]> {
+    if (filter.anchors?.length === 0) return [];
+    const out: PaidProduct[] = [];
+    // Chunked to stay below D1's 100 bound parameters per statement
+    const chunks = filter.anchors ? chunk(filter.anchors, 80) : [null];
+    for (const anchors of chunks) {
+      const where = [
+        "p.observed_on = seen.last_on",
+        ...(anchors ? [`p.anchor IN (${anchors.map(() => "?").join(",")})`] : ["p.pricing <> 'free'"]),
+        ...(filter.marketplace ? ["p.marketplace = ?"] : []),
+      ];
+      const rows = await this.db.all<Record<string, unknown>>(
+        `SELECT p.*, seen.first_on, seen.first_reviews FROM market_products p
+         JOIN (
+           SELECT anchor, MAX(observed_on) AS last_on, MIN(observed_on) AS first_on, MIN(review_count) AS first_reviews
+           FROM market_products GROUP BY anchor
+         ) seen ON seen.anchor = p.anchor
+         WHERE ${where.join(" AND ")}
+         ORDER BY p.unhappy_count DESC, p.review_count DESC
+         LIMIT ?`,
+        [...(anchors ?? []), ...(filter.marketplace ? [filter.marketplace] : []), filter.limit ?? 500],
       );
-    } else {
-      await this.db.run(
-        `UPDATE opportunities
-         SET cluster_id = ?, runs_seen = runs_seen + 1, last_seen_at = ?
-         WHERE opportunity_key = ?`,
-        [clusterId, nowIso, opportunityKey],
-      );
+      out.push(...rows.map(mapPaidProduct));
     }
-    return this.getOpportunityByKey(opportunityKey);
+    return out;
+  }
+
+  /** By product: how many different people with a checked complaint or request were read since a date. */
+  async countUnhappyPeople(anchors: string[], publishedSince: string): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    for (const part of chunk(anchors, 80)) {
+      const rows = await this.db.all<{ anchor: string; people: number }>(
+        `SELECT e.anchor, COUNT(DISTINCT e.voice) AS people FROM atom_evidence e
+         JOIN signal_atoms a ON a.raw_item_id = e.raw_item_id
+         WHERE e.verified = 1 AND e.money_level >= 1 AND e.kind <> 'context' AND a.published_at >= ?
+           AND e.anchor IN (${part.map(() => "?").join(",")})
+         GROUP BY e.anchor`,
+        [publishedSince, ...part],
+      );
+      for (const r of rows) out.set(r.anchor, Number(r.people));
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Research pipeline results
+  // ---------------------------------------------------------------------------
+
+  async addStageResult(opportunityKey: string, result: StageResultInput): Promise<void> {
+    await this.db.run(
+      "INSERT INTO stage_results (opportunity_key, stage, verdict, model, summary, details_json) VALUES (?, ?, ?, ?, ?, ?)",
+      [opportunityKey, result.stage, result.verdict, result.model, result.summary, result.details === undefined || result.details === null ? null : JSON.stringify(result.details)],
+    );
+  }
+
+  /** Every recorded result for a theme, oldest first. */
+  async listStageResults(opportunityKey: string): Promise<StageResult[]> {
+    const rows = await this.db.all<Record<string, unknown>>(
+      "SELECT * FROM stage_results WHERE opportunity_key = ? ORDER BY id ASC",
+      [opportunityKey],
+    );
+    return rows.map((r) => ({
+      id: Number(r.id),
+      opportunityKey: String(r.opportunity_key),
+      stage: String(r.stage) as PipelineStage,
+      verdict: String(r.verdict) as StageVerdict,
+      model: r.model ? String(r.model) : null,
+      summary: String(r.summary),
+      details: safeJsonParse<unknown>(r.details_json, null),
+      createdAt: String(r.created_at),
+    }));
   }
 
   async listOpportunities(limitOrOpts: number | ListOpportunitiesOptions = 30): Promise<OpportunityDossier[]> {
@@ -569,22 +943,29 @@ export class SignalRepository {
     const limit = opts.limit ?? 30;
     const status = opts.status ?? "visible";
 
-    let where = "";
+    const clauses: string[] = [];
     const params: SqlParam[] = [];
     if (status === "visible") {
-      where = "WHERE status IN ('active', 'shortlisted')";
+      clauses.push("status IN ('active', 'shortlisted')");
     } else if (status !== "all") {
-      where = "WHERE status = ?";
+      clauses.push("status = ?");
       params.push(status);
     }
+    if (opts.proven !== undefined) clauses.push(`json_extract(oe.assessment_json, '$.passed') = ${opts.proven ? 1 : 0}`);
+    if (opts.newestSince) {
+      clauses.push("json_extract(oe.assessment_json, '$.newestAt') >= ?");
+      params.push(opts.newestSince);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     params.push(limit);
 
     const rows = await this.db.all<Record<string, unknown>>(
-      `SELECT * FROM opportunities
+      `${OPPORTUNITY_SELECT}
        ${where}
        ORDER BY
          CASE WHEN status = 'shortlisted' THEN 0 WHEN status = 'active' THEN 1 ELSE 2 END ASC,
-         conviction_score DESC,
+         COALESCE(json_extract(oe.assessment_json, '$.passed'), 0) DESC,
+         MIN(conviction_score, COALESCE(json_extract(oe.assessment_json, '$.score'), 100)) DESC,
          last_seen_at DESC
        LIMIT ?`,
       params,
@@ -603,8 +984,7 @@ export class SignalRepository {
        WHERE id = ?`,
       [status, status === "dismissed" ? (dismissReason ?? null) : null, id],
     );
-    const row = await this.db.get<Record<string, unknown>>("SELECT * FROM opportunities WHERE id = ?", [id]);
-    return row ? mapOpportunity(row) : null;
+    return this.getOpportunityById(id);
   }
 
   async listDismissedFeedback(limit = 20): Promise<Array<{ title: string; businessType: string; dismissReason: string | null }>> {
@@ -645,6 +1025,25 @@ export class SignalRepository {
     );
   }
 
+  /** What a job has spent so far. Written after every reply, because a step that is cut off returns nothing. */
+  async saveRunSpend(jobId: string, spent: { calls: number; costUsd: number }): Promise<void> {
+    // Replies come in at the same time, so a late write must not put the numbers back
+    await this.db.run(
+      `INSERT INTO app_settings (key, value_json, updated_at)
+       VALUES ('run_spend', json_object('jobId', ?, 'calls', ?, 'costUsd', ?), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+       WHERE json_extract(app_settings.value_json, '$.jobId') <> json_extract(excluded.value_json, '$.jobId')
+          OR (json_extract(excluded.value_json, '$.calls') >= json_extract(app_settings.value_json, '$.calls')
+              AND json_extract(excluded.value_json, '$.costUsd') >= json_extract(app_settings.value_json, '$.costUsd'))`,
+      [jobId, spent.calls, spent.costUsd],
+    );
+  }
+
+  async getRunSpend(jobId: string): Promise<{ calls: number; costUsd: number }> {
+    const stored = await this.getSetting<{ jobId: string; calls: number; costUsd: number }>("run_spend");
+    return stored?.jobId === jobId ? { calls: stored.calls, costUsd: stored.costUsd } : { calls: 0, costUsd: 0 };
+  }
+
   async getIdeaLens(): Promise<IdeaLens> {
     const stored = await this.getSetting<Partial<IdeaLens>>("idea_lens");
     if (!stored) return { ...DEFAULT_IDEA_LENS };
@@ -666,6 +1065,7 @@ export class SignalRepository {
         ? stored.excludedDomains.map(String).filter(Boolean)
         : [...DEFAULT_IDEA_LENS.excludedDomains],
       customFocus: typeof stored.customFocus === "string" ? stored.customFocus.trim().slice(0, 400) : "",
+      founderProfile: typeof stored.founderProfile === "string" ? stored.founderProfile.trim().slice(0, 1000) : "",
     };
   }
 
@@ -727,6 +1127,22 @@ export class SignalRepository {
       message: r.message ? String(r.message) : undefined,
       startedAt: String(r.started_at),
     }));
+  }
+
+  /** Which of the collectors in use returned nothing in each of their last `runs` runs, with the latest message. */
+  async listSilentCollectors(inUse: string[], runs = 3): Promise<Array<{ collectorId: string; message: string | null }>> {
+    const rows = await this.db.all<{ collector_id: string; message: string | null }>(
+      `SELECT collector_id, MAX(CASE WHEN n = 1 THEN message END) AS message FROM (
+         SELECT collector_id, fetched, message, ROW_NUMBER() OVER (PARTITION BY collector_id ORDER BY id DESC) AS n
+         FROM collector_runs
+         WHERE status <> 'skipped' AND collector_id <> 'website_change_monitor' -- reports changes only, so nothing is normal
+       ) WHERE n <= ?
+       GROUP BY collector_id
+       HAVING COUNT(*) = ? AND SUM(fetched) = 0
+       ORDER BY collector_id`,
+      [runs, runs],
+    );
+    return rows.filter((r) => inUse.includes(r.collector_id)).map((r) => ({ collectorId: r.collector_id, message: r.message }));
   }
 
   async getCollectorYieldStats(): Promise<CollectorYieldStat[]> {
@@ -991,11 +1407,64 @@ function mapAtom(r: Record<string, unknown>): SignalAtomRecord {
     jobToBeDone: r.job_to_be_done ? String(r.job_to_be_done) : "",
     brokenConstraint: r.broken_constraint ? String(r.broken_constraint) : "",
     currentWorkaround: r.current_workaround ? String(r.current_workaround) : "",
-    buyerType: (r.buyer_type ? String(r.buyer_type) : "b2b_smb") as BuyerType,
-    painFrequency: (r.pain_frequency ? String(r.pain_frequency) : "weekly") as PainFrequency,
+    buyerType: (r.buyer_type ? String(r.buyer_type) : "unknown") as BuyerType,
+    painFrequency: (r.pain_frequency ? String(r.pain_frequency) : "unknown") as PainFrequency,
     jurisdiction: r.jurisdiction ? String(r.jurisdiction) : "global",
+    evidence: r.ev_kind ? mapEvidence(r) : undefined,
     createdAt: String(r.created_at),
   };
+}
+
+function mapEvidence(r: Record<string, unknown>): AtomEvidence {
+  return {
+    kind: String(r.ev_kind) as EvidenceKind,
+    moneyLevel: Number(r.ev_money_level) as MoneyLevel,
+    quote: String(r.ev_quote),
+    proof: r.ev_proof ? String(r.ev_proof) : null,
+    verified: Number(r.ev_verified) === 1,
+    speaker: String(r.ev_speaker) as SpeakerRole,
+    voice: String(r.ev_voice),
+    origin: String(r.ev_origin),
+    anchor: r.ev_anchor ? String(r.ev_anchor) : null,
+    thread: r.ev_thread ? String(r.ev_thread) : null,
+    votes: Number(r.ev_votes ?? 0),
+    requestNote: r.ev_request_note ? String(r.ev_request_note) : null,
+    settled: r.ev_settled ? String(r.ev_settled) : null,
+  };
+}
+
+function mapPaidProduct(r: Record<string, unknown>): PaidProduct {
+  const number = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  return {
+    anchor: String(r.anchor),
+    marketplace: String(r.marketplace),
+    name: String(r.name),
+    url: String(r.url),
+    category: r.category ? String(r.category) : undefined,
+    priceFrom: number(r.price_from),
+    currency: r.currency ? String(r.currency) : null,
+    period: r.period ? (String(r.period) as MarketProduct["period"]) : null,
+    pricing: String(r.pricing) as PricingModel,
+    rating: number(r.rating),
+    reviewCount: Number(r.review_count),
+    unhappyCount: Number(r.unhappy_count),
+    installs: number(r.installs),
+    observedOn: String(r.observed_on),
+    firstSeenOn: String(r.first_on),
+    reviewsGained: Math.max(0, Number(r.review_count) - Number(r.first_reviews)),
+  };
+}
+
+function evidenceStatement(opportunityKey: string, evidence: EvidenceAssessment, rawItemIds: number[]): SqlStatement {
+  return {
+    sql: `INSERT OR REPLACE INTO opportunity_evidence (opportunity_key, raw_item_ids_json, assessment_json, updated_at)
+      VALUES (?, ?, ?, ?)`,
+    params: [opportunityKey, JSON.stringify(rawItemIds), JSON.stringify(evidence), new Date().toISOString()],
+  };
+}
+
+function chunk<T>(items: T[], size: number): T[][] {
+  return Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
 }
 
 function mapCluster(r: Record<string, unknown>): TriangulatedCluster {
@@ -1016,8 +1485,18 @@ function mapCluster(r: Record<string, unknown>): TriangulatedCluster {
     coherenceScore: r.coherence_score !== undefined && r.coherence_score !== null ? Number(r.coherence_score) : 4.0,
     coherenceNote: r.coherence_note ? String(r.coherence_note) : null,
     clusterHash: r.cluster_hash ? String(r.cluster_hash) : null,
+    ...(r.check_reason ? { check: mapThemeCheck(r) } : {}),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
+  };
+}
+
+function mapThemeCheck(r: Record<string, unknown>): ThemeCheck {
+  return {
+    solvable: Number(r.solvable) === 1,
+    stakes: r.stakes === "money" ? "money" : "friction",
+    reason: String(r.check_reason),
+    search: String(r.search ?? ""),
   };
 }
 
@@ -1031,6 +1510,7 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
 }
 
 function mapOpportunity(r: Record<string, unknown>): OpportunityDossier {
+  const evidence = safeJsonParse<EvidenceAssessment | null>(r.assessment_json, null);
   return {
     id: Number(r.id),
     clusterId: r.cluster_id !== null && r.cluster_id !== undefined ? Number(r.cluster_id) : null,
@@ -1046,11 +1526,12 @@ function mapOpportunity(r: Record<string, unknown>): OpportunityDossier {
     monetizationModel: String(r.monetization_model),
     distributionChannel: String(r.distribution_channel),
     saturationCheck: String(r.saturation_check),
-    marketState: (r.market_state ? String(r.market_state) : "open_wedge") as MarketState,
+    marketState: (r.market_state ? String(r.market_state) : "unchecked") as MarketState,
     namedCompetitors: safeJsonParse<string[]>(r.named_competitors_json, []),
     devilsAdvocateRisks: safeJsonParse<string[]>(r.devils_advocate_risks_json, []),
     evidenceLinks: safeJsonParse<OpportunityDossier["evidenceLinks"]>(r.evidence_links_json, []),
-    convictionScore: Number(r.conviction_score),
+    // Evidence can weaken after the brief was written, and an idea is never better than its evidence
+    convictionScore: Math.min(Number(r.conviction_score), evidence?.score ?? 100),
     scorecard: safeJsonParse<OpportunityScorecard | null>(r.scorecard_json, null),
     tarpitCheck: r.tarpit_check ? String(r.tarpit_check) : null,
     alternativeWedges: safeJsonParse<AlternativeWedge[]>(r.alternative_wedges_json, []),
@@ -1061,6 +1542,8 @@ function mapOpportunity(r: Record<string, unknown>): OpportunityDossier {
     synthesisMode: String(r.synthesis_mode) as "llm" | "dossier_pack",
     promptPack: String(r.prompt_pack),
     clusterHash: r.cluster_hash ? String(r.cluster_hash) : null,
+    evidence,
+    rawItemIds: safeJsonParse<number[]>(r.raw_item_ids_json, []),
     runsSeen: Number(r.runs_seen ?? 1),
     previousScore: r.previous_score !== null && r.previous_score !== undefined ? Number(r.previous_score) : null,
     firstSeenAt: r.first_seen_at ? String(r.first_seen_at) : String(r.created_at),

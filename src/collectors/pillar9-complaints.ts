@@ -11,7 +11,7 @@ export const cfpbComplaintsCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — official unauthenticated CFPB Elasticsearch JSON API (no_aggs fast mode)",
     description: "Real consumer narratives detailing banking, credit, mortgage, fintech, loan, and debt-collection breakdowns",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -155,7 +155,7 @@ export const openFdaRecallsCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — official openFDA public JSON API",
     description: "Tracks pharmaceutical, medical, and food recalls — signals healthcare QA, supply-chain traceability, and compliance pain",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -207,10 +207,10 @@ export const nhtsaRecallsCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — official NHTSA public REST API",
     description: "Vehicle defect and recall patterns across major commercial/consumer models — signals auto-tech, EV & fleet maintenance gaps",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
-  async collect({ config, maxItems }) {
+  async collect({ config, maxItems, reportIssue }) {
     const vehicles = [
       { make: "ford", model: "f-150", year: "2024" },
       { make: "tesla", model: "model y", year: "2024" },
@@ -247,8 +247,8 @@ export const nhtsaRecallsCollector: Collector = {
             metadata: { campaign: r.NHTSACampaignNumber, component: r.Component, manufacturer: r.Manufacturer },
           });
         }
-      } catch {
-        // Resilient per vehicle
+      } catch (error) {
+        reportIssue(error);
       }
     }
 
@@ -264,7 +264,7 @@ export const socrataPermitsCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — open municipal Socrata SODA JSON API (SF Commercial/Cancelled Permits)",
     description: "Tracks high-value commercial permits, EV/solar installs, and stalled/cancelled permitting bottlenecks",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {

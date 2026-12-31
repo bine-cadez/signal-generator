@@ -961,9 +961,7 @@ export function renderDashboardHtml(): string {
     .dot.plum { background: var(--plum); }
     .dot.muted { background: var(--rule-strong); }
 
-    input[type="text"], input[type="search"], select {
-      height: 34px;
-      padding: 0 10px;
+    input[type="text"], input[type="search"], select, textarea {
       border-radius: var(--radius-sm);
       border: 1px solid var(--rule-strong);
       background: var(--sheet);
@@ -971,9 +969,20 @@ export function renderDashboardHtml(): string {
       font-size: 13.5px;
       transition: border-color 0.14s ease;
     }
-    input::placeholder { color: var(--ink-muted); }
-    input:hover, select:hover { border-color: var(--ink-muted); }
-    input:focus, select:focus { border-color: var(--forest); outline: none; box-shadow: 0 0 0 2px var(--forest-soft); }
+    input[type="text"], input[type="search"], select {
+      height: 34px;
+      padding: 0 10px;
+    }
+    textarea {
+      min-height: 74px;
+      padding: 8px 10px;
+      font-family: inherit;
+      line-height: 1.5;
+      resize: vertical;
+    }
+    input::placeholder, textarea::placeholder { color: var(--ink-muted); }
+    input:hover, select:hover, textarea:hover { border-color: var(--ink-muted); }
+    input:focus, select:focus, textarea:focus { border-color: var(--forest); outline: none; box-shadow: 0 0 0 2px var(--forest-soft); }
 
     /* ---------------- Master-Detail Workbench (Opportunities & Clusters) ---------------- */
     .split-desk {
@@ -1317,6 +1326,26 @@ export function renderDashboardHtml(): string {
       flex-wrap: wrap;
     }
     .tarpit-line strong { color: var(--ink); font-weight: 600; }
+    .evidence-checks {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 6px;
+    }
+    .evidence-checks li {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 13.5px;
+      line-height: 1.48;
+      color: var(--ink-2);
+      overflow-wrap: anywhere;
+    }
+    .evidence-checks svg { flex: none; margin-top: 2px; }
+    .evidence-checks .passed svg { color: var(--forest); }
+    .evidence-checks .missing svg { color: var(--ochre); }
+    .evidence-checks strong { color: var(--ink); font-weight: 600; }
 
     .quarantine-strip {
       margin-top: 14px;
@@ -2088,8 +2117,8 @@ export function renderDashboardHtml(): string {
       willingness_to_pay: {
         label: 'Money / WTP',
         tone: 'forest',
-        summary: 'Proof that buyers already allocate budget here: paid contracts, hiring salaries, permits, or paid-tool reviews.',
-        why: 'Separates vocal free complaints from problems people actually open wallets to solve.'
+        summary: 'A customer says what they pay, or offers to pay.',
+        why: 'Job ads and product reviews without a price do not count: they say nothing about a purchase.'
       },
       timing_trigger: {
         label: 'Why Now',
@@ -2106,8 +2135,8 @@ export function renderDashboardHtml(): string {
       market_saturation: {
         label: 'Competition',
         tone: 'plum',
-        summary: 'Overlapping launches on Product Hunt, Y Combinator batches, or crowded utility categories.',
-        why: 'Flags cliché or heavily crowded ideas so you avoid building into a wall of clones.'
+        summary: 'Launches, listings, and replies in which a maker promotes their own product.',
+        why: 'Shows who already works on the problem. It is never counted as demand.'
       }
     };
 
@@ -2142,75 +2171,75 @@ export function renderDashboardHtml(): string {
     const HELP_DOCS = {
       'raw-signals': {
         title: 'Raw Signals',
-        tag: 'Stage 1 of 4 · Ingestion',
-        body: 'Unfiltered items fetched directly from live public sources—forum posts, GitHub issues, building permits, job listings, regulatory dockets, and pricing pages.',
-        note: 'Queued items are newly fetched raw records waiting to be turned into structured Signal Atoms on the next Analyze or Full Pipeline run.'
+        tag: 'Stage 1 of 4 · Collection',
+        body: 'Unfiltered items from live public sources: reviews of paid products, idea boards with votes, forum threads, issue trackers, launches and news.',
+        note: 'Queued items have not been read yet. The next Analyze or Full Pipeline run reads them.'
       },
       'signal-atoms': {
         title: 'Signal Atoms',
-        tag: 'Stage 2 of 4 · Structured Extraction',
-        body: 'Atomic takeaways distilled from Raw Signals. Each atom captures one clear claim, a verbatim quote, the affected persona, industry, incumbent tool, Urgency (1–5), and 1 of 5 Signal Vectors.',
-        note: 'Extraction runs via LLM when enabled, or via the $0 deterministic heuristic extractor when offline or over the per-run call cap.'
+        tag: 'Stage 2 of 4 · Reading',
+        body: 'One statement per item: what somebody cannot do, in their own words. Code looks every quote up in the source. A quote that is not there word for word does not count as evidence.',
+        note: 'An LLM reads the items. Without one, only sentences that match fixed patterns count, which finds far less.'
       },
       'clusters': {
-        title: 'Triangulated Clusters',
-        tag: 'Stage 3 of 4 · Convergence',
-        body: 'Groups of related Signal Atoms that talk about the same problem, incumbent, or domain across multiple independent sources and pillars.',
-        note: 'Single-source chatter rarely becomes a strong cluster; Signal Radar rewards topics where independent pillars confirm each other.'
+        title: 'Themes (Triangulated Clusters)',
+        tag: 'Stage 3 of 4 · Grouping',
+        body: 'A theme is one specific problem that several people share, such as “project admins cannot archive issues in bulk”. Five complaints about the same product for five different reasons are not a theme.',
+        note: 'A model finds the shared problems. Code checks its answer and counts the people.'
       },
       'opportunities': {
         title: 'Opportunity Dossiers',
-        tag: 'Stage 4 of 4 · Ranked Action Briefs',
-        body: 'Complete product and business briefs synthesized from the top Triangulated Clusters—covering the problem thesis, why-now catalyst, payment proof, 2-week wedge MVP, pricing, risks, and source receipts.',
-        note: 'Ranked highest to lowest by Conviction Score (0–100) so your best morning candidates sit at the top.'
+        tag: 'Stage 4 of 4 · Ideas',
+        body: 'Each theme with proven demand gets one business idea. One model writes it and another tries to destroy it. Only ideas that survive are shown; the others are kept under Quarantined with the reason.',
+        note: 'No surviving idea does not mean that there is no opportunity. “Proven problems” lists every problem with enough evidence, whatever became of the idea for it.'
       },
       'pillars-overview': {
         title: 'The 12 Context Pillars',
-        tag: 'Data Diversity Model',
-        body: 'Signal Radar pulls from 12 completely different worlds of public data—from angry forum threads and app reviews to hiring budgets, federal rules, civic permits, SEC filings, and competitor pricing pages.',
-        note: 'Why 12 pillars? One Reddit rant is noise. A Reddit rant + a $140k job posting + a competitor price hike is a verified business opportunity.'
+        tag: 'Kinds of Public Data',
+        body: 'Signal Radar can read 12 kinds of public data. Only places where people describe their own problem count as demand: forums, reviews, idea boards and issue trackers. Everything else is context.',
+        note: 'A complaint, a job ad and a new rule about three different things prove nothing together, so the number of pillars no longer raises a score. Sources that rarely help are muted; you can switch them on under Sources.'
       },
       'engine-mode': {
-        title: 'Synthesis & Extraction Engine',
+        title: 'Models and Spending',
         tag: 'Cost & AI Mode',
-        body: 'Shows whether Signal Radar is auto-synthesizing prose briefs with your configured LLM or running in $0 deterministic mode with copyable Prompt Packs.',
-        note: 'Even with an LLM configured, MAX_LLM_CALLS_PER_RUN caps spend per run and safely falls back to $0 Evidence Dossiers if budget is reached.'
+        body: 'Three models share the work: one reads items, one writes ideas and one attacks them. Every run first checks that these models still exist, replaces a retired one and tells you.',
+        note: 'MAX_LLM_CALLS_PER_RUN and MAX_LLM_COST_PER_RUN_USD limit what one run may spend. Work that does not fit waits for the next run.'
+      },
+      'demand-evidence': {
+        title: 'Demand Evidence',
+        tag: 'Checked by Code, Not by a Model',
+        body: 'A problem is proven when at least 3 people want it solved, in words that code found in the source or with votes, money is involved, a customer wrote about it in the last 180 days, the vendor is not already building it, someone else could solve it, and you did not exclude the domain. A point that no model has checked yet counts as missing.',
+        note: 'Money level: 1 complaints or requests only · 2 a workaround that costs time · 3 a product with paid plans exists · 4 a buyer says what they pay or would pay · 5 paying customers observed. At least 3 is needed.'
       },
       'conviction': {
         title: 'Conviction Score (0–100)',
-        tag: 'Evidence-Capped Confidence',
-        body: 'Measures how strongly real-world evidence backs this opportunity—NOT how flashy the idea sounds. Even an AI cannot inflate a score past its evidence ceiling.',
-        note: '75–92 Strong · 55–74 Moderate · Below 55 Early. Hard caps: max 92 overall; ≤82 if Pain or Money/WTP is missing; ≤72 if both are missing; ≤70 for a single source; ≤68 for 1 pillar; ≤66 for ≤2 signals.'
+        tag: 'Limited by Evidence',
+        body: 'The critic scores the idea on six axes. The evidence limits what it may give for pain, money and timing, so a well-written idea cannot score high on weak proof.',
+        note: '75+ Strong · 55–74 Moderate · 40–54 Early. Below 40 an idea is quarantined. The score ranks ideas against each other. It is not a chance of success.'
       },
       'triangulation': {
-        title: 'Triangulation Score',
-        tag: 'Cross-Pillar Convergence Formula',
-        body: 'Ranks clusters before dossiers are written. Higher scores mean unrelated data streams independently converged on the same problem.',
-        note: 'Formula: +18 per pillar, +6 per source, +14 per vector, up to +18 for volume, +4× avg urgency, plus convergence bonuses (Pain+WTP +16, Pain+Why Now +12, Pain+Tech Unlock +12, 3+ vectors +14). Saturation-only clusters are cut by 60%.'
+        title: 'Theme Score (0–100)',
+        tag: 'How Well Demand Is Proven',
+        body: 'Money counts for up to 35 points, the number of people for 30, the share of unhappy customers of a paid product for 15, recency for 10 and independent places for 10.',
+        note: 'Three people get 12 points, ten get 18 and a hundred get 30. Five votes on a request count as one person. Problems that only the vendor can solve rank far lower.'
       },
       'vectors-overview': {
         title: 'The 5 Signal Vectors',
-        tag: 'What Evidence Must Prove',
-        body: 'Great opportunities appear where four positive vectors overlap: Active Pain × Money / WTP × Why Now × Tech Unlock—while Competition stays low.',
-        note: 'Look for dossiers with filled badges across multiple vectors. A single-vector dossier usually needs direct customer interviews before building.'
+        tag: 'Kinds of Statements',
+        body: 'Every statement is sorted into one of five kinds: pain, money, timing, technology or competition. Use them to filter.',
+        note: 'They do not decide whether demand is proven. The Demand Evidence checks do that.'
       },
       'synthesis-mode': {
-        title: 'AI Synthesized vs. $0 Evidence Pack',
-        tag: 'How This Brief Was Written',
-        body: 'AI Synthesized means your configured LLM read the live evidence receipts and wrote a custom business thesis, MVP wedge, and pricing proposal. $0 Evidence Dossier stitches the raw receipts deterministically at zero cost.',
-        note: 'Both modes include the complete Copy AI Prompt Pack so you can paste the exact receipts into any external chat model.'
-      },
-      'saturation': {
-        title: 'Competition / Saturation Check',
-        tag: 'Anti-Cliché Filter',
-        body: 'Checks the opportunity keywords against recent Product Hunt launches, Y Combinator batches, and optional live search results (Serper) to spot crowded categories.',
-        note: 'Low overlap is a strong anti-cliché signal. Overlapping launches do not kill an idea, but mean you need a sharper wedge.'
+        title: 'AI Synthesized or Evidence Only',
+        tag: 'How This Dossier Was Written',
+        body: 'AI Synthesized: one model wrote the idea from the evidence and another tried to destroy it. Evidence Only: a lead without an idea, because proof is missing, the run had no budget left or no LLM is set up.',
+        note: 'Both hold a Prompt Pack with the numbered evidence.'
       },
       'prompt-pack': {
         title: 'AI Prompt Pack',
-        tag: 'Ready-to-Paste Strategy Brief',
-        body: 'Copies a structured Markdown brief packed with this cluster’s exact quotes, URLs, pillar breakdown, and strict anti-cliché instructions.',
-        note: 'Paste it straight into Claude, ChatGPT, or Gemini to brainstorm landing pages, outreach scripts, customer interview questions, or alternative MVPs.'
+        tag: 'Evidence to Paste',
+        body: 'Copies the numbered statements with links, the products with prices and ratings, and your founder profile as Markdown.',
+        note: 'For the full research pipeline, use the stage prompts: npm run prompt -- discovery, or the MCP tool get_stage_prompt.'
       },
       'problem-thesis': {
         title: 'Problem Thesis',
@@ -2224,9 +2253,9 @@ export function renderDashboardHtml(): string {
       },
       'wtp-proof': {
         title: 'Willingness-to-Pay Proof',
-        tag: 'Budget Signal',
-        body: 'Concrete evidence buyers already spend money in this neighborhood—hiring salaries, building permits, paid subscriptions, or costly downtime.',
-        note: 'If this says "indirect spend inferred," validate budget with 5–10 target buyers before writing code.'
+        tag: 'Who Pays for What Today',
+        body: 'Prices, ratings and installs of the products involved, and sentences in which customers say what they pay.',
+        note: 'It shows that money moves near this problem, not that anyone will pay for this idea. Test that with a real offer before you build.'
       },
       'target-customer': {
         title: 'Target Customer & Distribution',
@@ -2234,26 +2263,26 @@ export function renderDashboardHtml(): string {
         body: 'Names the exact person who feels the pain and the exact communities, forums, or directories where the evidence actually came from.'
       },
       'wedge-mvp': {
-        title: 'Proposed 2-Week Wedge MVP & Pricing',
-        tag: 'Narrowest Shippable V1',
-        body: 'The smallest focused product or service you can ship in 2–4 weeks to land your first 10 paying customers, paired with an initial pricing anchor.'
+        title: 'Proposed Wedge MVP & Pricing',
+        tag: 'Smallest Version Worth Paying For',
+        body: 'The smallest version that someone would pay for, with a price that follows from what buyers pay for the closest product today.'
       },
       'devils-advocate': {
         title: 'Competition & Devil’s Advocate Risks',
-        tag: 'Brutal Reality Check',
-        body: 'Deliberate counter-arguments explaining how incumbents, technical complexity, or distribution friction could kill this idea—so you test the scariest risk first.'
+        tag: 'Reasons It May Fail',
+        body: 'Who already sells something for this problem, and the most likely reasons why the idea fails, so that you test the scariest one first.'
       },
       'evidence-receipts': {
         title: 'Verbatim Evidence Receipts',
         tag: 'Source Provenance',
-        body: 'Every dossier traces back to real public URLs collected during pipeline runs. Click any title to verify the original post, filing, or job ad yourself.',
-        note: 'Click a Pillar pill on any receipt to jump straight to all Live Signals from that pillar.'
+        body: 'Every statement links to the public page it comes from. Open any of them to read the original.',
+        note: 'Click a Pillar pill on any receipt to jump to all Live Signals from that pillar.'
       },
       'urgency': {
         title: 'Urgency Score (1–5)',
         tag: 'Signal Intensity',
-        body: 'Rates how pressing the underlying signal is on a 1 to 5 scale (1 = mild curiosity, 3 = recurring operational friction, 5 = acute financial, legal, or downtime pain).',
-        note: 'Higher average urgency boosts a cluster’s Triangulation Score.'
+        body: 'How pressing one statement sounds, from 1 (mild) to 5 (they lose money, customers or data).',
+        note: 'It helps you sort. It does not change the theme score.'
       },
       'cost-tier': {
         title: 'Collector Cost Tiers',
@@ -2272,57 +2301,60 @@ export function renderDashboardHtml(): string {
         note: 'Watch targets feed Pillar 1 (Subreddits & Forums), Pillar 5 (ATS Hiring Boards), and Pillar 12 (Structured Pricing Diffs).'
       },
       'scorecard-overview': {
-        title: '6-Axis Quality Scorecard',
-        tag: 'Adversarial Critic Breakdown',
-        body: 'Each dossier is audited across 6 independent dimensions (0–10) by a skeptical YC/MicroConf Critic so you can spot the strongest pillar and weakest risk in two seconds.',
-        note: 'Conviction Score weights Pain (22%), Money/WTP (22%), Timing (14%), Solo Fit (14%), Reach (14%), and Anti-Tarpit (14%), then enforces hard evidence ceilings.'
+        title: '6-Axis Critic Scorecard',
+        tag: 'Scored by a Second Model',
+        body: 'A model that did not write the idea first tries to destroy it and then scores it from 0 to 10 on six axes.',
+        note: 'Pain and Money count 22% each, the other four axes 14% each.'
       },
       'axis-pain': {
-        title: 'Pain Intensity & Frequency (0–10)',
+        title: 'Pain (0–10)',
         tag: 'Scorecard Axis',
-        body: 'Measures whether buyers hit this problem daily/weekly with real operational pain (8–10) versus a mild once-a-year annoyance (0–4).'
+        body: '8 or more: they lose money or customers. 5: it costs them hours every month. 2: it annoys them.',
+        note: 'At most 7 with fewer than 5 people, and 9 with fewer than 8.'
       },
       'axis-wtp': {
-        title: 'Money / WTP Proof (0–10)',
+        title: 'Money / WTP (0–10)',
         tag: 'Scorecard Axis',
-        body: 'Measures verifiable budget already moving—paid 1–3★ reviews, hiring salaries, costly manual workarounds—versus hobbyists who expect free tools.'
+        body: '8 or more: people pay for this exact job today. 5: they pay for something close. 2: they only complain.',
+        note: 'Limited by the money level of the evidence: at most 6 when nobody says what they pay and nobody was seen paying.'
       },
       'axis-timing': {
-        title: 'Why Now / Timing (0–10)',
+        title: 'Why Now (0–10)',
         tag: 'Scorecard Axis',
-        body: 'Scores how clear the recent catalyst is: a competitor price hike, broken update, adoption spike, rule deadline, or new technical unlock.'
+        body: '8 or more: a dated change forces a decision. 3: nothing has changed.',
+        note: 'At most 4 without a dated change in the evidence.'
       },
       'axis-solo': {
-        title: 'Solo-Builder Fit (0–10)',
+        title: 'Solo Fit (0–10)',
         tag: 'Scorecard Axis',
-        body: 'Measures whether this matches your Idea Lens: buildable as a focused V1 within your target MVP weeks without heavy enterprise procurement or clinical/banking red tape.'
+        body: '8 or more: you can build and support it within the weeks in your Idea Lens. 3: it needs a larger team, certification or round-the-clock cover.'
       },
       'axis-reach': {
-        title: 'Distribution Clarity (0–10)',
+        title: 'Buyer Reach (0–10)',
         tag: 'Scorecard Axis',
-        body: 'Scores how directly you can reach the first 50 paying buyers inside the exact communities, forums, or app marketplaces where the signals appeared.'
+        body: '8 or more: the buyers are in one place that you can reach. 3: it needs ads or mass cold outreach.'
       },
       'axis-tarpit': {
-        title: 'Anti-Tarpit & Moat (0–10)',
+        title: 'Anti-Tarpit (0–10)',
         tag: 'Scorecard Axis',
-        body: 'Applies Y Combinator’s Tarpit test: rewards single-player utility and narrow workflow wedges, and penalizes 2-sided cold-start marketplaces or features incumbents can toggle on overnight.'
+        body: '8 or more: hard for others to copy. 5: the vendor declined it and rivals do it badly. 3: a rival or the vendor could add it in a sprint.'
       },
       'market-state': {
-        title: 'Market Landscape State',
-        tag: 'Honest Competition Readout',
-        body: 'Distinguishes three market realities: Open Wedge (manual spreadsheet/glue workflows, low crowding), Incumbent Gap (paid incumbents exist with angry 1–3★ reviews—strong WTP!), and Crowded Clones (3+ recent PH/YC launches chasing the exact same angle).',
-        note: 'Per YC’s framework, Incumbent Gap is often BETTER than zero competitors because it proves buyers already pay.'
+        title: 'Competition at a Glance',
+        tag: 'First Look, Not a Market Study',
+        body: 'Products Exist: people in the evidence use something for this, or a search found it. No Rival Found: a search found nothing. Not Checked: there was no place to search.',
+        note: 'Existing paid products are good news and bad news: they prove that people pay, and you need a reason why buyers would switch.'
       },
       'tarpit-check': {
-        title: 'YC Tarpit & Graveyard Check',
-        tag: 'Adversarial Guardrail',
-        body: 'Explicitly tests whether an idea sounds obvious but hides a structural trap (chicken-and-egg cold start, non-paying hobbyists, or easy incumbent copy). Ideas failing this check are auto-quarantined.'
+        title: 'Strongest Argument Against It',
+        tag: 'Critic',
+        body: 'The critic rejects an idea only for a fact it can name: buyers can already get this, the vendor is building it, it needs two sides or round-the-clock work, the people who complain are not the ones who pay, or you excluded the domain.',
+        note: 'Everything else is a risk that you can test.'
       },
       'cluster-coherence': {
-        title: 'Cluster Coherence (1–5)',
-        tag: 'Anti-Mashup Audit',
-        body: 'Measures how tightly all member signals belong to ONE concrete problem space—combining semantic embedding cohesion with an LLM Odd-One-Out audit.',
-        note: 'Prevents accidental keyword mashups (such as unrelated countries’ regulations or hobby showcases glued to random AI models).'
+        title: 'Coherence (1–5)',
+        tag: 'Do These Items Belong Together?',
+        body: '4 means that a model found the problem these items share. Lower values mean that they only have similar wording, because no model was available.'
       },
       'collector-yield': {
         title: 'Collector Signal Yield',
@@ -2332,9 +2364,9 @@ export function renderDashboardHtml(): string {
       },
       'idea-lens': {
         title: 'Founder Idea Lens',
-        tag: 'Personalization Filter',
-        body: 'Steers synthesis and the Adversarial Critic toward opportunities you can actually build and sell—matching your capacity, preferred business models, price range, and excluded industries.',
-        note: 'Saved in SQLite/D1 and applied automatically on every future Analyze or Pipeline run.'
+        tag: 'What Fits You',
+        body: 'Ideas are written for and judged against this. The more you say in the profile, the fewer ideas you get that you could never sell or support.',
+        note: 'Applies from the next Analyze or Pipeline run, and to every prompt of the research pipeline.'
       }
     };
 
@@ -2423,20 +2455,15 @@ export function renderDashboardHtml(): string {
     }
 
     function isLowSaturation(opp) {
-      if (opp && opp.marketState) return opp.marketState === 'open_wedge' || opp.marketState === 'incumbent_gap';
-      return /LOW direct overlap/i.test(String((opp && opp.saturationCheck) || opp || ''));
+      return Boolean(opp) && opp.marketState === 'open_wedge';
     }
 
     function marketStateBadge(opp) {
       const ms = opp && opp.marketState;
-      if (ms === 'open_wedge') return { text: 'Open Wedge', tone: 'forest' };
-      if (ms === 'incumbent_gap') return { text: 'Incumbent Gap', tone: 'cobalt' };
-      if (ms === 'crowded_clones') return { text: 'Crowded Clones', tone: 'plum' };
-      const str = String((opp && opp.saturationCheck) || '');
-      if (/LOW direct overlap/i.test(str)) return { text: 'Open Wedge', tone: 'forest' };
-      const m = str.match(/found (\\d+) overlapping/i);
-      if (m) return { text: m[1] + ' Similar Launches', tone: 'plum' };
-      return { text: 'Check Market', tone: 'ochre' };
+      if (ms === 'open_wedge') return { text: 'No Rival Found', tone: 'forest' };
+      if (ms === 'incumbent_gap') return { text: 'Products Exist', tone: 'cobalt' };
+      if (ms === 'crowded_clones') return { text: 'Crowded', tone: 'plum' };
+      return { text: 'Competition Not Checked', tone: 'ochre' };
     }
 
     function axisTone(val) {
@@ -2489,11 +2516,11 @@ export function renderDashboardHtml(): string {
         const llm = state.overview?.llm;
         if (!llm) return HELP_DOCS['engine-mode'];
         const detail = llm.enabled
-          ? 'Provider: ' + llm.provider + ' · Extract: ' + (llm.extractEnabled ? llm.extractModel : 'Heuristic ($0)') + ' · Synth/Critic: ' + llm.synthModel + ' · Embed: ' + (llm.embedModel || 'tfidf') + ' · Cap: ≤' + llm.maxCallsPerRun + ' calls/run.' + (state.overview.lastRunAt ? ' Last run: ' + fmtDate(state.overview.lastRunAt) + '.' : '')
-          : 'Currently running in $0 offline mode (heuristic extraction + deterministic evidence dossiers + copyable Prompt Packs). Set OPENROUTER_API_KEY, GEMINI_API_KEY, or Ollama to enable auto-synthesis & Critic.';
+          ? 'Provider: ' + llm.provider + ' · Extract: ' + (llm.extractEnabled ? llm.extractModel : 'Heuristic ($0)') + ' · Write: ' + llm.synthModel + ' · Attack: ' + llm.criticModel + ' · Embed: ' + (llm.embedModel || 'tfidf') + ' · Per run at most ' + llm.maxCallsPerRun + ' calls' + (llm.maxCostPerRunUsd ? ' and $' + llm.maxCostPerRunUsd : '') + '.' + (state.overview.lastRunAt ? ' Last run: ' + fmtDate(state.overview.lastRunAt) + '.' : '')
+          : 'No LLM is set up, so the radar only collects and sorts by fixed patterns. Set a key, for example OPENROUTER_API_KEY, to read items and write ideas.';
         return {
-          title: llm.enabled ? 'AI Synthesis Enabled (' + llm.provider + ')' : '$0 Offline Mode Active',
-          tag: 'Engine & Spend Cap',
+          title: llm.enabled ? 'Models in Use (' + llm.provider + ')' : 'No LLM Set Up',
+          tag: HELP_DOCS['engine-mode'].tag,
           body: HELP_DOCS['engine-mode'].body,
           note: detail
         };
@@ -2523,36 +2550,17 @@ export function renderDashboardHtml(): string {
         const opp = state.opportunities[idx];
         const base = HELP_DOCS.conviction;
         if (!opp) return base;
-        const links = opp.evidenceLinks || [];
-        const cluster = state.clusters.find((c) => c.id === opp.clusterId) || null;
-        const atomCount = cluster ? cluster.atomCount : links.length;
-        const pillarCount = cluster ? cluster.pillarCount : new Set(links.map((e) => e.pillar)).size;
-        const sourceCount = cluster && (cluster.atoms || []).length
-          ? new Set(cluster.atoms.map((a) => a.source)).size
-          : new Set(links.map((e) => hostOf(e.url))).size;
-        const vecs = new Set(cluster && (cluster.vectors || []).length ? cluster.vectors : links.map((e) => e.vector));
-        const hasPain = vecs.has('pain_friction');
-        const hasWtp = vecs.has('willingness_to_pay');
-
-        const caps = [];
-        if (atomCount <= 2) caps.push({ limit: 66, reason: 'only ' + atomCount + ' signal' + (atomCount === 1 ? '' : 's') });
-        if (pillarCount <= 1) caps.push({ limit: 68, reason: 'single pillar' });
-        if (sourceCount <= 1) caps.push({ limit: 70, reason: 'single source' });
-        if (!hasPain && !hasWtp) caps.push({ limit: 72, reason: 'missing both Active Pain and Money / WTP' });
-        else if (!hasPain || !hasWtp) caps.push({ limit: 82, reason: 'missing ' + (hasPain ? 'Money / WTP' : 'Active Pain') });
-        caps.sort((a, b) => a.limit - b.limit);
-
-        const ceiling = caps.length ? caps[0].limit : 92;
-        const summaryLine = 'Scored ' + opp.convictionScore + '/100 (' + scoreWord(opp.convictionScore) + ') from ' + atomCount + ' signal' + (atomCount === 1 ? '' : 's') + ' across ' + pillarCount + ' pillar' + (pillarCount === 1 ? '' : 's') + ', ' + sourceCount + ' source' + (sourceCount === 1 ? '' : 's') + ', and ' + vecs.size + ' vector' + (vecs.size === 1 ? '' : 's') + '.';
-        const capLine = caps.length
-          ? 'Evidence ceiling: ≤' + ceiling + ' (' + caps.map((c) => '≤' + c.limit + ': ' + c.reason).join('; ') + ').'
-          : 'No lower evidence caps apply (max ceiling 92 with multi-pillar Pain + Money / WTP convergence).';
-
+        const ev = opp.evidence;
+        const basis = !ev
+          ? 'Written before evidence was checked.'
+          : opp.scorecard
+            ? 'Evidence: ' + peopleText(ev) + ', money level ' + ev.moneyLevel + ' of 5, ' + ev.score + '/100.'
+            : 'There is no idea to score yet, so this is the evidence score.';
         return {
           title: 'Conviction ' + opp.convictionScore + '/100 (' + scoreWord(opp.convictionScore) + ')',
           tag: base.tag,
           body: base.body,
-          note: summaryLine + ' ' + capLine
+          note: basis + ' ' + base.note
         };
       }
       if (key === 'cluster-score') {
@@ -2561,10 +2569,10 @@ export function renderDashboardHtml(): string {
         const base = HELP_DOCS.triangulation;
         if (!c) return base;
         return {
-          title: 'Triangulation Score: ' + c.triangulationScore,
+          title: 'Theme Score: ' + c.triangulationScore + '/100',
           tag: base.tag,
           body: base.body,
-          note: 'This cluster combines ' + c.atomCount + ' signals across ' + c.pillarCount + ' pillar(s) and ' + c.vectorCount + ' vector(s). ' + base.note
+          note: base.note
         };
       }
       return HELP_DOCS[key] || { title: 'About this item', tag: 'Signal Radar', body: 'Part of the Signal Radar 12-pillar triangulation pipeline.' };
@@ -2701,25 +2709,34 @@ export function renderDashboardHtml(): string {
       document.getElementById('guideBody').innerHTML =
         '<div class="guide-section">' +
           '<h3>How the 4-Stage Pipeline Works</h3>' +
-          '<p>Signal Radar turns noisy public internet feeds into evidence-backed product briefs in four steps:</p>' +
+          '<p>Signal Radar looks for problems that several people have, that involve money and that you could solve.</p>' +
           '<ul class="guide-list">' +
-            '<li><strong>1. Raw Signals:</strong> Live posts, reviews, jobs, permits, filings, and pricing diffs pulled from 12 independent pillars.</li>' +
-            '<li><strong>2. Signal Atoms:</strong> Structured takeaways extracted from raw items—each tagged with a Signal Vector, industry, persona, and Urgency (1–5).</li>' +
-            '<li><strong>3. Triangulated Clusters:</strong> Related atoms grouped across independent sources and ranked by Triangulation Score.</li>' +
-            '<li><strong>4. Opportunity Dossiers:</strong> Top clusters synthesized into structured briefs (with 2-week wedge MVPs, pricing, risks, receipts, and Prompt Packs), ranked by Conviction Score (0–100).</li>' +
+            '<li><strong>1. Raw Signals:</strong> Reviews of paid products, feature requests with votes, forum threads and issues, plus launches and news as context.</li>' +
+            '<li><strong>2. Signal Atoms:</strong> One statement per item, with a quote that code has found word for word in the source.</li>' +
+            '<li><strong>3. Themes:</strong> Statements about one specific problem, ranked by how well its demand is proven.</li>' +
+            '<li><strong>4. Opportunity Dossiers:</strong> One idea per proven problem. One model writes it, another tries to destroy it, and only survivors are shown.</li>' +
           '</ul>' +
         '</div>' +
         '<div class="guide-section">' +
+          '<h3>What Counts as Proven Demand</h3>' +
+          '<p>' + esc(HELP_DOCS['demand-evidence'].body) + '</p>' +
+          '<p>' + esc(HELP_DOCS['demand-evidence'].note) + '</p>' +
+        '</div>' +
+        '<div class="guide-section">' +
+          '<h3>From a Proven Problem to a Business</h3>' +
+          '<p>The idea shown here is a first try. For a better one, take the proven problems through the research pipeline: discovery, competition, ideation, validation, devil’s advocate and ranking. Each stage has a prompt that already holds the evidence. Agents get it from the MCP server at /mcp; in a terminal, run <span class="mono">npm run prompt -- discovery</span>. The steps and the reasons for them are in docs/PIPELINE.md.</p>' +
+        '</div>' +
+        '<div class="guide-section">' +
           '<h3>The 5 Signal Vectors</h3>' +
-          '<p>Strong opportunities sit where multiple positive vectors overlap while competition stays low:</p>' +
+          '<p>' + esc(HELP_DOCS['vectors-overview'].body) + '</p>' +
           '<ul class="guide-list">' + vecItems + '</ul>' +
         '</div>' +
         '<div class="guide-section">' +
           '<h3>How Scores Are Calculated</h3>' +
           '<ul class="guide-list">' +
-            '<li><strong>Conviction Score (0–100):</strong> Evidence-capped confidence. <strong>75+</strong> = Strong multi-pillar backing, <strong>55–74</strong> = Moderate, <strong>&lt;55</strong> = Early. Hard ceilings prevent hype: max 92; ≤82 if Pain or Money/WTP is missing; ≤72 if both are missing; ≤68 for a single pillar; ≤66 for ≤2 signals.</li>' +
-            '<li><strong>Triangulation Score:</strong> +18/pillar, +6/source, +14/vector, up to +18 volume, +4× avg urgency, plus bonuses when Pain overlaps Money/WTP (+16), Timing (+12), or Tech Unlock (+12).</li>' +
-            '<li><strong>Urgency (1–5):</strong> Individual signal pain severity from 1 (mild note) to 5 (urgent legal, financial, or downtime pain).</li>' +
+            '<li><strong>Theme Score:</strong> ' + esc(HELP_DOCS.triangulation.body + ' ' + HELP_DOCS.triangulation.note) + '</li>' +
+            '<li><strong>Conviction Score:</strong> ' + esc(HELP_DOCS.conviction.body + ' ' + HELP_DOCS.conviction.note) + '</li>' +
+            '<li><strong>Urgency:</strong> ' + esc(HELP_DOCS.urgency.body) + '</li>' +
           '</ul>' +
         '</div>' +
         (pillarItems
@@ -2825,12 +2842,26 @@ export function renderDashboardHtml(): string {
 
     function renderErrorHost() {
       const host = document.getElementById('errorHost');
-      if (!state.error) { host.innerHTML = ''; return; }
+      if (!state.error) { host.innerHTML = buildRunWarningHtml(); return; }
       host.innerHTML =
         '<div class="error-banner" role="alert">' +
           '<span><strong>Could not load dashboard data:</strong> ' + esc(state.error) + '</span>' +
           '<button class="btn btn-sm" type="button" onclick="refreshAll()">Retry</button>' +
         '</div>';
+    }
+
+    /** In December 2026 every idea failed for two weeks and nothing on this page said so. */
+    function buildRunWarningHtml() {
+      const o = state.overview;
+      if (!o) return '';
+      const job = o.lastJob;
+      const lines = [];
+      if (job && job.status === 'failed') lines.push('<strong>The last run failed:</strong> ' + esc(job.error || job.summary || 'unknown error'));
+      ((o.llm && o.llm.preflight && o.llm.preflight.warnings) || []).forEach((w) => lines.push(esc(w)));
+      if ((o.silentSources || []).length) {
+        lines.push('Nothing in their last 3 runs: ' + o.silentSources.map((x) => esc(sourceName(x.collectorId))).join(', ') + '. See Sources for the reason.');
+      }
+      return lines.length ? '<div class="error-banner" role="status"><span>' + lines.join('<br/>') + '</span></div>' : '';
     }
 
     async function refreshAll() {
@@ -2840,7 +2871,7 @@ export function renderDashboardHtml(): string {
       try {
         const [overview, opps, clusters, sources, targets, lensRes] = await Promise.all([
           api('/api/overview'),
-          api('/api/opportunities?limit=60&status=all'),
+          api('/api/opportunities?limit=100&status=all'),
           api('/api/clusters?limit=30&includeAtoms=true'),
           api('/api/sources'),
           api('/api/watch-targets'),
@@ -2855,6 +2886,7 @@ export function renderDashboardHtml(): string {
         state.ideaLens = lensRes.lens || null;
         if (state.selectedOppIdx >= state.opportunities.length) state.selectedOppIdx = 0;
         if (state.selectedClusterIdx >= state.clusters.length) state.selectedClusterIdx = 0;
+        renderErrorHost();
         renderChrome();
         if (state.tab === 'signals') await loadSignals();
         else renderTab();
@@ -2983,14 +3015,35 @@ export function renderDashboardHtml(): string {
       return (opp && opp.status) || 'active';
     }
 
+    /** Enough evidence, whatever became of the idea. Same rule as the research pipeline uses. */
+    function isProven(opp) {
+      const ev = opp && opp.evidence;
+      return Boolean(ev && ev.passed && oppStatus(opp) !== 'dismissed' && Date.now() - Date.parse(ev.newestAt) <= 180 * 86400000);
+    }
+
+    function countOpportunities() {
+      const byStatus = (st) => state.opportunities.filter((o) => oppStatus(o) === st).length;
+      const counts = { shortlisted: byStatus('shortlisted'), quarantined: byStatus('quarantined'), dismissed: byStatus('dismissed'), proven: state.opportunities.filter(isProven).length };
+      counts.visible = state.opportunities.length - counts.quarantined - counts.dismissed;
+      return counts;
+    }
+
+    function railDenominator(counts) {
+      const mode = state.oppFilter.mode;
+      return mode === 'quarantined' || mode === 'dismissed' || mode === 'proven' ? counts[mode] : counts.visible;
+    }
+
     function getFilteredOpportunities() {
       const q = state.oppFilter.q.trim().toLowerCase();
       const mode = state.oppFilter.mode;
-      return state.opportunities
-        .map((opp, idx) => ({ opp, idx }))
+      const entries = state.opportunities.map((opp, idx) => ({ opp, idx }));
+      if (mode === 'proven') entries.sort((a, b) => ((b.opp.evidence || {}).score || 0) - ((a.opp.evidence || {}).score || 0));
+      return entries
         .filter(({ opp }) => {
           const st = oppStatus(opp);
-          if (mode === 'quarantined') {
+          if (mode === 'proven') {
+            if (!isProven(opp)) return false;
+          } else if (mode === 'quarantined') {
             if (st !== 'quarantined') return false;
           } else if (mode === 'dismissed') {
             if (st !== 'dismissed') return false;
@@ -3002,7 +3055,7 @@ export function renderDashboardHtml(): string {
             if (mode === 'low_crowding' && !isLowSaturation(opp)) return false;
           }
           if (q) {
-            const hay = [opp.title, opp.businessType, opp.oneLiner, opp.targetCustomer, opp.problemThesis].join(' ').toLowerCase();
+            const hay = [opp.title, (opp.evidence || {}).problem, opp.businessType, opp.oneLiner, opp.targetCustomer, opp.problemThesis].join(' ').toLowerCase();
             if (!hay.includes(q)) return false;
           }
           return true;
@@ -3102,10 +3155,14 @@ export function renderDashboardHtml(): string {
 
     function buildOpportunityRailRows(filtered, activeEntry) {
       if (!filtered.length) {
-        return '<div style="padding:24px 12px;text-align:center;font-size:13px;color:var(--ink-muted)">No opportunities match your filter.<br/><button class="btn btn-sm" style="margin-top:10px" type="button" onclick="resetOppFilters()">Reset Filters</button></div>';
+        const text = noVisibleIdea() ? 'No idea survived the critic yet.' : 'No opportunities match your filter.<br/><button class="btn btn-sm" style="margin-top:10px" type="button" onclick="resetOppFilters()">Reset Filters</button>';
+        return '<div style="padding:24px 12px;text-align:center;font-size:13px;color:var(--ink-muted)">' + text + '</div>';
       }
+      const byProblem = state.oppFilter.mode === 'proven';
       return filtered.map(({ opp, idx }, displayRank) => {
-        const tone = scoreTone(opp.convictionScore);
+        const score = byProblem ? opp.evidence.score : opp.convictionScore;
+        const title = byProblem ? opp.evidence.problem || opp.title : opp.title;
+        const tone = scoreTone(score);
         const selected = Boolean(activeEntry && activeEntry.idx === idx);
         const linkCount = (opp.evidenceLinks || []).length;
         const vecSet = [...new Set((opp.evidenceLinks || []).map((e) => e.vector))];
@@ -3114,18 +3171,42 @@ export function renderDashboardHtml(): string {
         const momentum = (opp.runsSeen || 1) > 1 ? ' · ' + opp.runsSeen + ' runs' : '';
         return '<button type="button" class="rail-row' + (selected ? ' selected' : '') + '" data-opp-idx="' + idx + '" aria-pressed="' + String(selected) + '" onclick="selectOpportunity(' + idx + ', true)">' +
           '<div class="rail-row-top">' +
-            '<div class="rail-row-title"><span class="rail-rank">#' + (displayRank + 1) + '</span>' + (isShort ? '<span style="color:var(--ochre);margin-right:4px;vertical-align:-1px">' + ICONS.starFilled + '</span>' : '') + esc(opp.title) + '</div>' +
+            '<div class="rail-row-title"><span class="rail-rank">#' + (displayRank + 1) + '</span>' + (isShort ? '<span style="color:var(--ochre);margin-right:4px;vertical-align:-1px">' + ICONS.starFilled + '</span>' : '') + esc(title) + '</div>' +
             '<div class="rail-score-box">' +
-              '<span class="rail-score-num ' + tone + '">' + opp.convictionScore + '</span>' +
-              '<span class="score-meter"><span class="score-meter-fill ' + tone + '" style="width:' + Math.min(100, Math.max(4, opp.convictionScore)) + '%"></span></span>' +
+              '<span class="rail-score-num ' + tone + '">' + score + '</span>' +
+              '<span class="score-meter"><span class="score-meter-fill ' + tone + '" style="width:' + Math.min(100, Math.max(4, score)) + '%"></span></span>' +
             '</div>' +
           '</div>' +
           '<div class="rail-row-meta">' +
-            '<span class="rail-type">' + esc(opp.businessType) + '<span class="mono" style="font-size:11px">' + esc(momentum) + '</span></span>' +
+            '<span class="rail-type">' + esc(byProblem ? peopleText(opp.evidence) : opp.businessType) + '<span class="mono" style="font-size:11px">' + esc(momentum) + '</span></span>' +
             '<span class="rail-dots" title="' + linkCount + ' evidence receipt' + (linkCount === 1 ? '' : 's') + '" aria-label="' + linkCount + ' evidence receipt' + (linkCount === 1 ? '' : 's') + '">' + dots + '<span class="mono" style="margin-left:4px">' + linkCount + '</span></span>' +
           '</div>' +
         '</button>';
       }).join('');
+    }
+
+    function peopleText(ev) {
+      return ev.voices + (ev.voices === 1 ? ' person' : ' people') + (ev.votes ? ', ' + ev.votes.toLocaleString('en-US') + ' votes' : '');
+    }
+
+    function buildEvidenceHtml(o) {
+      const ev = o.evidence;
+      if (!ev) return '';
+      const checks = (ev.gates || []).map((g) =>
+        '<li class="' + (g.passed ? 'passed' : 'missing') + '">' + (g.passed ? ICONS.check : ICONS.alert) +
+          '<span>' + (g.passed ? '' : '<strong>' + (g.unchecked ? 'Not checked' : 'Missing') + ':</strong> ') + esc(g.detail) + '</span></li>'
+      ).join('');
+      const problem = ev.problem && ev.problem !== o.title
+        ? '<div class="tarpit-line"><strong>The problem behind this idea:</strong> <span>' + esc(ev.problem) + '</span></div>'
+        : '';
+      return '<div class="scorecard-band">' +
+        '<div class="scorecard-head">' +
+          '<span class="vector-coverage-label">Demand Evidence ' + helpBtn('demand-evidence', 'Demand Evidence') + '</span>' +
+          '<span class="tag ' + (ev.passed ? 'forest' : 'ochre') + '"><span class="mono">' + ev.score + '/100</span> · ' + (ev.passed ? 'Proven' : 'Not proven yet') + '</span>' +
+        '</div>' +
+        '<ul class="evidence-checks">' + checks + '</ul>' +
+        problem +
+      '</div>';
     }
 
     function buildScorecardHtml(o) {
@@ -3160,12 +3241,22 @@ export function renderDashboardHtml(): string {
         '</div>' +
         (barsHtml ? '<div class="scorecard-grid">' + barsHtml + '</div>' : '') +
         (o.tarpitCheck
-          ? '<div class="tarpit-line"><strong>YC Tarpit Check:</strong> <span>' + formatProse(o.tarpitCheck) + '</span> ' + helpBtn('tarpit-check', 'YC Tarpit Check') + '</div>'
+          ? '<div class="tarpit-line"><strong>Strongest argument against it:</strong> <span>' + formatProse(o.tarpitCheck) + '</span> ' + helpBtn('tarpit-check', 'Strongest argument against it') + '</div>'
           : '') +
       '</div>';
     }
 
     function buildOpportunityDetailHtml(activeEntry) {
+      if (!activeEntry && noVisibleIdea()) {
+        const counts = countOpportunities();
+        return '<div class="empty-state"><h3>No idea survived the critic yet</h3><p>' +
+          (counts.proven
+            ? 'The demand is there: ' + counts.proven + (counts.proven === 1 ? ' problem has' : ' problems have') + ' enough evidence. The first idea for each was too weak or has not been written. The research pipeline looks for better ones.</p>' +
+              '<button class="btn btn-primary" type="button" onclick="setOppMode(\\'proven\\')">Show proven problems</button>'
+            : 'No problem has enough evidence yet either. Quarantined says what each one lacks.</p>' +
+              '<button class="btn btn-primary" type="button" onclick="setOppMode(\\'quarantined\\')">Show quarantined</button>') +
+        '</div>';
+      }
       if (!activeEntry) {
         return '<div class="empty-state"><h3>No matching opportunity selected</h3><p>Clear your filter on the left to inspect ranked Opportunity Dossiers.</p></div>';
       }
@@ -3242,7 +3333,7 @@ export function renderDashboardHtml(): string {
 
       const triageStrip = (st === 'quarantined' || st === 'dismissed')
         ? '<div class="quarantine-strip">' +
-            '<span><strong>' + (st === 'quarantined' ? 'Quarantined by Critic:' : 'Dismissed:') + '</strong> ' + esc(o.quarantineReason || o.dismissReason || 'Hidden from primary feed.') + '</span>' +
+            '<span><strong>' + (st === 'quarantined' ? 'Quarantined:' : 'Dismissed:') + '</strong> ' + esc(o.quarantineReason || o.dismissReason || 'Hidden from primary feed.') + '</span>' +
             '<button class="btn btn-sm" type="button" onclick="setOpportunityTriage(' + o.id + ', \\'active\\')">Restore to Active</button>' +
           '</div>'
         : '';
@@ -3255,8 +3346,8 @@ export function renderDashboardHtml(): string {
             '<div class="sheet-meta-strip">' +
               '<span class="meta-unit"><span class="tag ' + tone + '"><span class="mono">' + o.convictionScore + '/100</span> · ' + scoreWord(o.convictionScore) + ' Conviction</span>' + helpBtn('dossier-conviction', 'Conviction Score', 'data-opp-idx="' + idx + '"') + '</span>' +
               '<span class="tag cobalt">' + esc(o.businessType) + '</span>' +
-              '<span class="meta-unit"><span class="tag ' + marketBadge.tone + '">' + esc(marketBadge.text) + '</span>' + helpBtn('market-state', 'Market Landscape State') + '</span>' +
-              '<span class="meta-unit"><span class="tag">' + (o.synthesisMode === 'llm' ? 'AI Synthesized' : '$0 Evidence Dossier') + '</span>' + helpBtn('synthesis-mode', 'Synthesis Mode') + '</span>' +
+              '<span class="meta-unit"><span class="tag ' + marketBadge.tone + '">' + esc(marketBadge.text) + '</span>' + helpBtn('market-state', 'Competition at a Glance') + '</span>' +
+              '<span class="meta-unit"><span class="tag">' + (o.synthesisMode === 'llm' ? 'AI Synthesized' : 'Evidence Only') + '</span>' + helpBtn('synthesis-mode', 'Synthesis Mode') + '</span>' +
             '</div>' +
           '</div>' +
           '<div class="sheet-actions">' +
@@ -3277,8 +3368,10 @@ export function renderDashboardHtml(): string {
 
         '<p class="sheet-verdict">' + formatProse(o.oneLiner) + '</p>' +
 
+        buildEvidenceHtml(o) +
+
         '<div class="vector-coverage">' +
-          '<span class="vector-coverage-label">Evidence Vector Coverage ' + helpBtn('vectors-overview', 'Signal Vectors') + '</span>' +
+          '<span class="vector-coverage-label">Kinds of Statements ' + helpBtn('vectors-overview', 'Signal Vectors') + '</span>' +
           '<div class="vector-pills">' + vectorPillsHtml + '</div>' +
         '</div>' +
 
@@ -3341,16 +3434,18 @@ export function renderDashboardHtml(): string {
       '</article>';
     }
 
+    /** The normal view is empty although the radar has found something. */
+    function noVisibleIdea() {
+      return state.oppFilter.mode === 'all' && !state.oppFilter.q && state.opportunities.length > 0 && countOpportunities().visible === 0;
+    }
+
     function updateOpportunitiesContent() {
       const filtered = getFilteredOpportunities();
       if (filtered.length && !filtered.some((x) => x.idx === state.selectedOppIdx)) {
         state.selectedOppIdx = filtered[0].idx;
       }
       const activeEntry = filtered.find((x) => x.idx === state.selectedOppIdx) || filtered[0] || null;
-      const visibleTotal = state.opportunities.filter((o) => { const s = oppStatus(o); return s !== 'quarantined' && s !== 'dismissed'; }).length;
-      const quarCount = state.opportunities.filter((o) => oppStatus(o) === 'quarantined').length;
-      const dismCount = state.opportunities.filter((o) => oppStatus(o) === 'dismissed').length;
-      const denom = state.oppFilter.mode === 'quarantined' ? quarCount : state.oppFilter.mode === 'dismissed' ? dismCount : visibleTotal;
+      const denom = railDenominator(countOpportunities());
       const countEl = document.getElementById('oppRailCount');
       const listEl = document.getElementById('oppRailList');
       const detailEl = document.getElementById('oppDetailHost');
@@ -3396,23 +3491,21 @@ export function renderDashboardHtml(): string {
         root.innerHTML =
           '<div class="empty-state">' +
             '<h3>No Opportunity Dossiers yet</h3>' +
-            '<p>Run the pipeline to gather live signals across all 12 zero-cost pillars, audit coherent clusters, and vet your top business opportunities here.</p>' +
+            '<p>Run the pipeline to collect reviews, requests and complaints, group them into problems that several people share, and check which of them have proven demand.</p>' +
             '<button class="btn btn-primary" type="button" onclick="triggerRun(\\'pipeline\\')">Run Full Pipeline</button>' +
           '</div>';
         return;
       }
 
-      const visibleTotal = state.opportunities.filter((o) => { const s = oppStatus(o); return s !== 'quarantined' && s !== 'dismissed'; }).length;
-      const shortCount = state.opportunities.filter((o) => oppStatus(o) === 'shortlisted').length;
-      const quarCount = state.opportunities.filter((o) => oppStatus(o) === 'quarantined').length;
-      const dismCount = state.opportunities.filter((o) => oppStatus(o) === 'dismissed').length;
+      const counts = countOpportunities();
+      const { shortlisted: shortCount, quarantined: quarCount, dismissed: dismCount } = counts;
 
       const filtered = getFilteredOpportunities();
       if (filtered.length && !filtered.some((x) => x.idx === state.selectedOppIdx)) {
         state.selectedOppIdx = filtered[0].idx;
       }
       const activeEntry = filtered.find((x) => x.idx === state.selectedOppIdx) || filtered[0] || null;
-      const denom = state.oppFilter.mode === 'quarantined' ? quarCount : state.oppFilter.mode === 'dismissed' ? dismCount : visibleTotal;
+      const denom = railDenominator(counts);
 
       root.innerHTML =
         '<div class="split-desk">' +
@@ -3425,9 +3518,10 @@ export function renderDashboardHtml(): string {
               '<input class="rail-search" id="oppSearch" type="search" aria-label="Filter opportunities" placeholder="Filter by topic, customer, model…" value="' + esc(state.oppFilter.q) + '" oninput="onOppSearch(this.value)" onsearch="onOppSearch(this.value)" />' +
               '<div class="rail-pills" id="oppFilterPills">' +
                 '<button type="button" class="filter-pill' + (state.oppFilter.mode === 'all' ? ' active' : '') + '" data-mode="all" onclick="setOppMode(\\'all\\')">Active</button>' +
+                '<button type="button" class="filter-pill' + (state.oppFilter.mode === 'proven' ? ' active' : '') + '" data-mode="proven" onclick="setOppMode(\\'proven\\')">Proven problems (' + counts.proven + ')</button>' +
                 '<button type="button" class="filter-pill' + (state.oppFilter.mode === 'strong' ? ' active' : '') + '" data-mode="strong" onclick="setOppMode(\\'strong\\')">Strong 75+</button>' +
                 '<button type="button" class="filter-pill' + (state.oppFilter.mode === 'shortlisted' ? ' active' : '') + '" data-mode="shortlisted" onclick="setOppMode(\\'shortlisted\\')">Shortlisted' + (shortCount ? ' (' + shortCount + ')' : '') + '</button>' +
-                '<button type="button" class="filter-pill' + (state.oppFilter.mode === 'low_crowding' ? ' active' : '') + '" data-mode="low_crowding" onclick="setOppMode(\\'low_crowding\\')">Open / Gap</button>' +
+                '<button type="button" class="filter-pill' + (state.oppFilter.mode === 'low_crowding' ? ' active' : '') + '" data-mode="low_crowding" onclick="setOppMode(\\'low_crowding\\')">No rival found</button>' +
               '</div>' +
             '</div>' +
             '<div class="rail-list" id="oppRailList">' + buildOpportunityRailRows(filtered, activeEntry) + '</div>' +
@@ -3534,11 +3628,12 @@ export function renderDashboardHtml(): string {
           '<div class="sheet-head-main">' +
             '<h2 class="sheet-title">' + esc(c.title) + '</h2>' +
             '<div class="sheet-meta-strip">' +
-              '<span class="meta-unit"><span class="tag forest">Triangulation <span class="mono">' + c.triangulationScore + '</span></span>' + helpBtn('cluster-score', 'Triangulation Score', 'data-cluster-idx="' + active.idx + '"') + '</span>' +
+              '<span class="meta-unit"><span class="tag forest">Demand <span class="mono">' + c.triangulationScore + '/100</span></span>' + helpBtn('cluster-score', 'Theme Score', 'data-cluster-idx="' + active.idx + '"') + '</span>' +
               (c.coherenceScore ? '<span class="meta-unit"><span class="tag ' + (c.coherenceScore >= 3.8 ? 'forest' : 'ochre') + '">Coherence <span class="mono">' + Number(c.coherenceScore).toFixed(1) + '/5</span></span>' + helpBtn('cluster-coherence', 'Cluster Coherence') + '</span>' : '') +
               '<span class="tag cobalt">' + c.pillarCount + ' Pillar' + (c.pillarCount === 1 ? '' : 's') + '</span>' +
               '<span class="tag ochre">' + c.vectorCount + ' Vector' + (c.vectorCount === 1 ? '' : 's') + '</span>' +
               '<span class="tag">' + c.atomCount + ' Signals</span>' +
+              (c.check ? '<span class="tag ' + (c.check.solvable ? 'forest">Others can solve it' : 'rust">Only the vendor can solve it') + '</span>' : '') +
             '</div>' +
           '</div>' +
           '<div class="sheet-actions">' +
@@ -3549,9 +3644,10 @@ export function renderDashboardHtml(): string {
         '</div>' +
 
         '<p class="sheet-verdict">' + esc(c.themeSummary) + '</p>' +
+        (c.check ? '<div class="ledger-sub"><strong>Screening:</strong> ' + esc(c.check.reason) + '</div>' : '') +
 
         '<div class="vector-coverage">' +
-          '<span class="vector-coverage-label">Converging Pillars &amp; Vectors ' + helpBtn('vectors-overview', 'Signal Vectors') + '</span>' +
+          '<span class="vector-coverage-label">Pillars &amp; Kinds of Statements ' + helpBtn('vectors-overview', 'Signal Vectors') + '</span>' +
           '<div class="vector-pills">' +
             (c.pillars || []).map((p) => {
               const pm = pillarMeta(p);
@@ -3734,7 +3830,7 @@ export function renderDashboardHtml(): string {
                                 (a.jobToBeDone ? '<span><strong>Job:</strong> ' + esc(a.jobToBeDone) + '</span>' : '') +
                                 (a.currentWorkaround && a.currentWorkaround !== 'None stated' ? '<span><strong>Workaround:</strong> ' + esc(a.currentWorkaround) + '</span>' : '') +
                                 '<span><strong>Persona:</strong> ' + esc(a.personaIcp || 'General') + '</span>' +
-                                '<span><strong>Buyer / Freq:</strong> ' + esc((a.buyerType || 'b2b_smb').replace(/_/g, ' ')) + ' · ' + esc(a.painFrequency || 'weekly') + '</span>' +
+                                '<span><strong>Buyer / Freq:</strong> ' + esc((a.buyerType || 'unknown').replace(/_/g, ' ')) + ' · ' + esc(a.painFrequency || 'unknown') + '</span>' +
                                 '<span><strong>Incumbent / Tool:</strong> ' + esc(a.incumbentOrTool || 'None') + '</span>' +
                                 '<span><strong>Extraction:</strong> ' + esc(a.extractionMode === 'llm' ? 'LLM' : 'Heuristic ($0)') + '</span>' +
                                 ((a.keywords || []).length ? '<span><strong>Keywords:</strong> ' + esc(a.keywords.join(', ')) + '</span>' : '') +
@@ -3896,12 +3992,13 @@ export function renderDashboardHtml(): string {
       const preferredModels = document.getElementById('lensModels').value.split(',').map((s) => s.trim()).filter(Boolean);
       const excludedDomains = document.getElementById('lensExcluded').value.split(',').map((s) => s.trim()).filter(Boolean);
       const customFocus = document.getElementById('lensFocus').value.trim();
+      const founderProfile = document.getElementById('lensProfile').value.trim();
       if (!preferredModels.length) return toast('Enter at least one preferred business model.');
       try {
         const res = await api('/api/idea-lens', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ builderMode, maxMvpWeeks, targetPriceBand, preferredModels, excludedDomains, customFocus })
+          body: JSON.stringify({ builderMode, maxMvpWeeks, targetPriceBand, preferredModels, excludedDomains, customFocus, founderProfile })
         });
         state.ideaLens = res.lens;
         toast('Saved Founder Idea Lens — applies on next Analyze / Pipeline run.');
@@ -3918,13 +4015,14 @@ export function renderDashboardHtml(): string {
         targetPriceBand: '$29–$299/mo',
         preferredModels: ['B2B Micro-SaaS', 'DevTool', 'Ecosystem Plugin', 'Data / Monitoring Tool', 'Productized Service'],
         excludedDomains: ['Enterprise banking / sovereign FX', 'Sports betting / gambling', 'Regulated clinical hardware'],
-        customFocus: ''
+        customFocus: '',
+        founderProfile: ''
       };
 
       root.innerHTML =
         '<section class="watch-form-card">' +
           '<h2 class="view-toolbar-title">Founder Idea Lens ' + helpBtn('idea-lens', 'Founder Idea Lens') + '</h2>' +
-          '<p class="view-toolbar-desc">Tell the Synthesizer &amp; Adversarial Critic what kind of ideas fit your skills, timeline, and budget so irrelevant enterprise pitches get filtered out.</p>' +
+          '<p class="view-toolbar-desc">Tell the writer and the critic what fits your skills, time and budget. Ideas you could never sell or support are then rejected.</p>' +
           '<form onsubmit="event.preventDefault(); saveIdeaLensForm()">' +
             '<div class="lens-grid">' +
               '<div class="form-field">' +
@@ -3955,9 +4053,14 @@ export function renderDashboardHtml(): string {
                 '<label for="lensFocus">Optional Focus Note (skills, niches, or ecosystems you love)</label>' +
                 '<input id="lensFocus" type="text" placeholder="e.g. TypeScript/Cloudflare builder, love Shopify/n8n/accounting automation" value="' + esc(lens.customFocus || '') + '" />' +
               '</div>' +
+              '<div class="form-field lens-span-full">' +
+                '<label for="lensProfile">Founder Profile (decides more than any score)</label>' +
+                '<textarea id="lensProfile" maxlength="1000" placeholder="e.g. 15 hours a week, 3,000 a month within a year, TypeScript, I know 20 accountants, no phone support, 500 for tests">' + esc(lens.founderProfile || '') + '</textarea>' +
+                '<div class="form-hint" style="margin-top:0">Hours a week, income goal, skills, buyers you can already reach, support you can offer, test budget.</div>' +
+              '</div>' +
             '</div>' +
             '<div class="lens-actions">' +
-              '<span class="form-hint" style="margin:0">Applies automatically to both the AI Synthesizer, YC Tarpit Critic, and copyable Prompt Packs.</span>' +
+              '<span class="form-hint" style="margin:0">Also goes into every prompt of the research pipeline.</span>' +
               '<button class="btn btn-primary" type="submit">Save Idea Lens</button>' +
             '</div>' +
           '</form>' +
@@ -4063,9 +4166,9 @@ export function renderDashboardHtml(): string {
     const PHASE_HELP = {
       queued: 'starting job',
       collecting: 'fetching live feeds across active collectors',
-      extracting: 'distilling raw items into structured signal atoms',
-      triangulating: 'clustering converging signals across pillars',
-      synthesizing: 'writing ranked Opportunity Dossiers & Prompt Packs'
+      extracting: 'reading new items and checking their quotes',
+      triangulating: 'grouping statements into problems that several people share',
+      synthesizing: 'writing ideas for proven problems and letting the critic attack them'
     };
     const RUN_BUTTONS = ['btnCollect', 'btnAnalyze', 'btnPipeline', 'btnPipelineMenu'];
     let trackedJobId = null;

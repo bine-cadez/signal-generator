@@ -1,22 +1,25 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CloudflareEnv, SignalWorkflowPayload, WorkflowInstanceStatusLike } from "../src/cf-env.js";
 import { loadConfig } from "../src/config.js";
 import { openDatabase } from "../src/db/client.js";
-import { createD1Driver, type D1DatabaseLike, type D1PreparedStatementLike } from "../src/db/d1.js";
+import { createD1Driver, openD1, type D1DatabaseLike, type D1PreparedStatementLike } from "../src/db/d1.js";
 import { SignalRepository } from "../src/db/repository.js";
+import { EVIDENCE_TABLES } from "../src/db/schema.js";
 import {
   createCloudflareJobBackend,
   executeSignalWorkflowSteps,
   type WorkflowStepRunner,
 } from "../src/pipeline/workflow-runner.js";
 import { createApp, type JobState } from "../src/server/app.js";
+import { jsonResponse, llmConfig, marketProduct, plainReviews, reviews, stubLlm } from "./fixtures.js";
 
 /**
  * Emulates Cloudflare D1's async prepare/bind/all/first/run/batch API over an in-memory SQLite DB
  * so we exercise the exact `createD1Driver` adapter code path in Vitest.
  */
-function createFakeD1(): { d1: D1DatabaseLike; batchSizes: number[] } {
-  const sqlite = openDatabase(":memory:");
+function createFakeD1(sqlite = openDatabase(":memory:")): { d1: D1DatabaseLike; batchSizes: number[] } {
   const batchSizes: number[] = [];
 
   const makeStmt = (sql: string, params: unknown[] = []): D1PreparedStatementLike => ({
@@ -91,42 +94,35 @@ describe("Cloudflare D1 adapter + durable Workflows", () => {
     expect(stats.totals.unprocessedRaw).toBe(120);
   });
 
+  it("adds the evidence tables to an existing D1 database by itself, once, and again after a failure", async () => {
+    const migration = (name: string) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8");
+    // Vite cannot resolve node:sqlite in an import
+    const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+    const sqlite = new DatabaseSync(":memory:");
+    for (const name of ["0001_init.sql", "0002_quality_engine.sql"]) sqlite.exec(migration(name));
+    const { d1, batchSizes } = createFakeD1(sqlite);
+    const batch = d1.batch.bind(d1);
+    d1.batch = vi.fn(batch).mockRejectedValueOnce(new Error("D1 is busy")) as typeof d1.batch;
+
+    await expect(openD1(d1)).rejects.toThrow("D1 is busy");
+    const repo = new SignalRepository(await openD1(d1));
+    await openD1(d1);
+    expect(batchSizes).toEqual([EVIDENCE_TABLES.length]);
+    await repo.saveMarketProducts([marketProduct()]);
+    expect(await repo.listPaidProducts({})).toHaveLength(1);
+
+    // The migration file for wrangler creates the same tables
+    const sql = (text: string) => text.replace(/^--.*$/gm, "").replace(/\s+/g, " ").trim();
+    expect(sql(migration("0003_evidence.sql")).split("; ").map((x) => x.replace(/;$/, ""))).toEqual(EVIDENCE_TABLES.map(sql));
+  });
+
   it("runs durable multi-step Workflow analyze pipeline end-to-end and persists job state in D1", async () => {
     const { d1 } = createFakeD1();
     const repo = new SignalRepository(createD1Driver(d1));
 
-    await repo.insertRawItems([
-      {
-        source: "reddit_arctic_shift",
-        externalId: "wf-1",
-        pillar: "1_direct_pain",
-        defaultVectors: ["pain_friction"],
-        title: "QuickBooks invoice reconciliation broke after price hike",
-        body: "Paying more for QuickBooks while doing manual invoice reconciliation in Excel.",
-        url: "https://reddit.com/wf-1",
-        industryHint: "Fintech, Tax & Accounting",
-      },
-      {
-        source: "ats_job_boards",
-        externalId: "wf-2",
-        pillar: "5_hiring_freelance",
-        defaultVectors: ["willingness_to_pay"],
-        title: "[Hiring | Ramp | $150k] QuickBooks Invoice Reconciliation Specialist",
-        body: "Automate SMB QuickBooks invoice reconciliation workflows.",
-        url: "https://jobs.example.com/wf-2",
-        industryHint: "Fintech, Tax & Accounting",
-      },
-      {
-        source: "federal_register",
-        externalId: "wf-3",
-        pillar: "6_regulatory_legal",
-        defaultVectors: ["timing_trigger"],
-        title: "[Rule | Treasury] Mandatory E-Invoicing Reconciliation Audit Trail",
-        body: "New federal rule requires automated digital invoice reconciliation audit trails.",
-        url: "https://federalregister.gov/wf-3",
-        industryHint: "Fintech, Tax & Accounting",
-      },
-    ]);
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({}))); // the marketplace search finds nothing
+    await repo.insertRawItems(plainReviews());
+    await repo.saveMarketProducts([marketProduct()]);
 
     const stepsRun: string[] = [];
     const stepRunner: WorkflowStepRunner = {
@@ -153,9 +149,7 @@ describe("Cloudflare D1 adapter + durable Workflows", () => {
     expect(stepsRun).toContain("synthesize-chunk-1");
     expect(stepsRun).toContain("finalize");
 
-    expect(out.extractedCount).toBe(3);
-    expect(out.clustersCount).toBeGreaterThanOrEqual(1);
-    expect(out.opportunitiesCount).toBeGreaterThanOrEqual(1);
+    expect(out).toMatchObject({ extractedCount: 4, clustersCount: 1, opportunitiesCount: 1 });
 
     const snap = await repo.getJobSnapshot();
     expect(snap.currentJob).toBeNull();
@@ -163,6 +157,76 @@ describe("Cloudflare D1 adapter + durable Workflows", () => {
     expect(snap.lastJob?.status).toBe("completed");
     expect(snap.lastJob?.phase).toBe("done");
     expect(snap.lastJob?.workflowId).toBe("cf-inst-1");
+  });
+
+  it("counts what a failed attempt of a step has spent", async () => {
+    const { d1 } = createFakeD1();
+    const repo = new SignalRepository(createD1Driver(d1));
+    await repo.saveMarketProducts([marketProduct()]);
+    await repo.insertRawItems(reviews(6));
+    const llm = stubLlm();
+    vi.spyOn(repo, "saveOpportunities").mockRejectedValueOnce(new Error("D1 is not reachable"));
+    const repeatOnce: WorkflowStepRunner = { do: (_name, attempt) => attempt().catch(attempt) };
+
+    const out = await executeSignalWorkflowSteps(llmConfig(), repo, { jobId: "job-wf-2", kind: "analyze", params: {} }, repeatOnce);
+    expect(out.opportunitiesCount).toBe(1);
+    expect(llm.count("write")).toBe(2);
+    expect(out.llmCallsUsed).toBe(llm.calls.length);
+    expect(out.llmCostUsd).toBeCloseTo(llm.calls.length * 0.01);
+  });
+
+  it("holds the cost limit when a step goes on in a new process", async () => {
+    const { d1 } = createFakeD1();
+    const repo = new SignalRepository(createD1Driver(d1));
+    await repo.saveMarketProducts([marketProduct()]);
+    await repo.insertRawItems(reviews(6));
+    const llm = stubLlm();
+    vi.spyOn(repo, "saveOpportunities").mockRejectedValue(new Error("D1 is not reachable"));
+
+    // Like Cloudflare: what a finished step returned is kept, and everything else starts from the beginning
+    const finished = new Map<string, string>();
+    const steps: WorkflowStepRunner = {
+      async do<T>(name: string, callback: () => Promise<T>): Promise<T> {
+        if (!finished.has(name)) finished.set(name, JSON.stringify((await callback()) ?? null));
+        return JSON.parse(finished.get(name)!) as T;
+      },
+    };
+    // Reading, grouping, screening, writing and attacking cost 0.05
+    const config = llmConfig({ MAX_LLM_COST_PER_RUN_USD: "0.08" });
+    const attempt = () => executeSignalWorkflowSteps(config, repo, { jobId: "job-wf-3", kind: "analyze", params: {} }, steps);
+    for (let i = 0; i < 3; i++) await expect(attempt()).rejects.toThrow("D1 is not reachable");
+    expect(llm.calls.length).toBe(8);
+    expect(await repo.getRunSpend("job-wf-3")).toEqual({ calls: 8, costUsd: expect.closeTo(0.08) });
+    expect(await repo.getRunSpend("another run")).toEqual({ calls: 0, costUsd: 0 });
+  });
+
+  it("sends the digest once, also when the result has to be stored again", async () => {
+    const { d1 } = createFakeD1();
+    const repo = new SignalRepository(createD1Driver(d1));
+    await repo.saveMarketProducts([marketProduct()]);
+    await repo.insertRawItems(reviews(6));
+    const sent: string[] = [];
+    let status = 200;
+    stubLlm({}, (url) => {
+      if (!url.includes("hooks.slack.com")) return undefined;
+      sent.push(url);
+      return jsonResponse({}, status);
+    });
+    const update = repo.updateJob.bind(repo);
+    let failures = 1;
+    vi.spyOn(repo, "updateJob").mockImplementation((id, patch) => (patch.report && failures-- > 0 ? Promise.reject(new Error("D1 is busy")) : update(id, patch)));
+    const repeatOnce: WorkflowStepRunner = { do: (_name, attempt) => attempt().catch(attempt) };
+    const run = (jobId: string) =>
+      executeSignalWorkflowSteps(llmConfig({ SLACK_WEBHOOK_URL: "https://hooks.slack.com/services/secret" }), repo, { jobId, kind: "analyze", params: { notifyWebhooks: true } }, repeatOnce);
+
+    expect((await run("job-wf-4")).warnings).toEqual([]);
+    expect(sent).toHaveLength(1);
+
+    // A failure is reported, without the address, and nothing is sent twice
+    status = 500;
+    expect((await run("job-wf-5")).warnings).toEqual(["Digest webhook failed: Slack (HTTP 500)"]);
+    expect(sent).toHaveLength(2);
+    expect((await repo.getJob("job-wf-5"))?.report).toMatchObject({ warnings: ["Digest webhook failed: Slack (HTTP 500)"] });
   });
 
   it("launches Cloudflare Workflows via POST /api/run/pipeline, guards 409 conflicts, reconciles errors, and streams downloadable Markdown", async () => {

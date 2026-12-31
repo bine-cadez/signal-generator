@@ -11,7 +11,7 @@ export const usaSpendingCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — official unauthenticated USASpending REST API v2",
     description: "Recent federal contract awards showing exact budgets paid to legacy vendors across IT, healthcare, logistics, and defense",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -80,7 +80,7 @@ export const samGovRfpsCollector: Collector = {
     requiredEnv: ["SAM_GOV_API_KEY"],
     estimatedCostNote: "$0 — instant free API key from SAM.gov account settings",
     description: "Live federal solicitations, RFIs, and Sources Sought notices — exact agency problem statements with budgets",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: (cfg) => Boolean(cfg.samGovApiKey),
   async collect({ config, maxItems }) {

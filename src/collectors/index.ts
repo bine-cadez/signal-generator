@@ -1,7 +1,9 @@
 import type { AppConfig } from "../config.js";
 import type { SignalRepository } from "../db/repository.js";
-import type { CollectorRunResult, PillarId } from "../types.js";
+import type { CollectorRunResult, PillarId, RawItemInput } from "../types.js";
+import { sourceRole, THEME_WINDOW_DAYS } from "../pipeline/evidence.js";
 import { mapWithConcurrency } from "../utils/http.js";
+import { atlassianMarketplaceReviewsCollector, shopifyAppReviewsCollector, woocommerceMarketplaceCollector } from "./marketplaces.js";
 import { pillar1Collectors } from "./pillar1-pain.js";
 import { pillar2Collectors } from "./pillar2-reviews.js";
 import { pillar3Collectors } from "./pillar3-dev.js";
@@ -20,6 +22,9 @@ import type { Collector } from "./types.js";
 export const ALL_COLLECTORS: Collector[] = [
   ...pillar1Collectors,
   ...pillar2Collectors,
+  woocommerceMarketplaceCollector,
+  atlassianMarketplaceReviewsCollector,
+  shopifyAppReviewsCollector,
   ...pillar3Collectors,
   ...pillar4Collectors,
   ...pillar5Collectors,
@@ -105,15 +110,39 @@ export async function runCollectors(
     }
 
     try {
-      const items = await collector.collect({ config, repo, maxItems });
+      const issues: string[] = [];
+      let productCount = 0;
+      const collected = await collector.collect({
+        config,
+        repo,
+        maxItems,
+        reportIssue: (error) => issues.push(errorMessage(error)),
+        saveProducts: async (products) => {
+          await repo.saveMarketProducts(products);
+          productCount += products.length;
+        },
+      });
+      // What people say only counts while it is current, so a statement needs a date
+      const oldest = start - THEME_WINDOW_DAYS * 86_400_000;
+      const age = (i: RawItemInput) => (sourceRole(i.source) === "people" ? Date.parse(i.publishedAt ?? "") : start);
+      const undated = collected.filter((i) => Number.isNaN(age(i))).length;
+      const items = collected.filter((i) => age(i) >= oldest);
+      // Votes and the vendor's answer change, so requests that are stored already are brought up to date
+      await repo.updateRequests(collected.filter((i) => i.metadata?.votes !== undefined && !Number.isNaN(age(i))));
       const inserted = await repo.insertRawItems(items);
+      const fetched = items.length + productCount;
+      const message = [
+        ...(issues.length > 0 ? [issues.length === 1 ? issues[0] : `${issues.length} requests failed, for example: ${issues[0]}`] : []),
+        ...(undated > 0 ? [`${undated} of ${collected.length} items left out because they have no readable date`] : []),
+      ].join("; ");
       const result: CollectorRunResult = {
         collectorId: collector.descriptor.id,
         pillar: collector.descriptor.pillar,
-        status: "ok",
-        fetched: items.length,
+        status: fetched === 0 && message ? "error" : "ok",
+        fetched,
         inserted,
         durationMs: Date.now() - start,
+        ...(message ? { message: message.slice(0, 220) } : {}),
       };
       await repo.logCollectorRun(result);
       options.onResult?.(result);
@@ -126,13 +155,17 @@ export async function runCollectors(
         fetched: 0,
         inserted: 0,
         durationMs: Date.now() - start,
-        message: error instanceof Error ? error.message.slice(0, 220) : String(error),
+        message: errorMessage(error).slice(0, 220),
       };
       await repo.logCollectorRun(result);
       options.onResult?.(result);
       return result;
     }
   });
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 export function getCollectorCatalog(config: AppConfig, overrides: Record<string, boolean> = {}) {

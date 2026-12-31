@@ -1,35 +1,71 @@
-import type { SignalRepository } from "../db/repository.js";
+import type { KnownProblem, SignalRepository } from "../db/repository.js";
 import { denseCosineSimilarity, type EmbeddingClient } from "../llm/embeddings.js";
-import { budgetRemaining, type LlmClient } from "../llm/provider.js";
-import type { PillarId, SignalAtomRecord, SignalVector, TriangulatedCluster } from "../types.js";
+import type { LlmClient } from "../llm/provider.js";
+import type { EvidenceAssessment, MarketProduct, PillarId, SignalAtomRecord, SignalVector, ThemeCheck, TriangulatedCluster } from "../types.js";
 import {
   buildTfIdfVectors,
   concreteTokens,
   cosineSimilarity,
   isInformativeKeyword,
-  sha256,
   slugify,
   stripIndustrySuffix,
   tokenize,
   truncate,
 } from "../utils/text.js";
+import {
+  assessEvidence,
+  FRICTION_FACTOR,
+  isDemand,
+  marketOf,
+  MONEY_LEVEL_LABEL,
+  productAnchor,
+  productAnchors,
+  THEME_WINDOW_DAYS,
+} from "./evidence.js";
+import { groupByProblem, LINES_PER_CALL } from "./grouping.js";
+import { identifyProblems, problemHash, problemKey } from "./identity.js";
+import { screenThemes } from "./screen.js";
+
+/** Statements that one run groups, the newest first. */
+const MAX_STATEMENTS = 4_000;
+/** News, launches, job ads and sales pitches to pick the context of a theme from. */
+const MAX_CONTEXT_ITEMS = 1_000;
+/** Comparing every pair by wording gets slow beyond this. */
+const MAX_COMPARED_ATOMS = 750;
+const DEFAULT_MAX_THEMES = 60;
+/** One busy idea board must not crowd out every other market. */
+const MAX_THEMES_PER_MARKET = 20;
+const MAX_CONTEXT_PER_THEME = 4;
+/** Problems that a founder can solve get briefs first. */
+const VENDOR_ONLY_FACTOR = 0.4;
+/** The most model calls that grouping and screening make for a full window of statements. */
+export const GROUPING_CALLS = Math.ceil(MAX_STATEMENTS / LINES_PER_CALL) + 4;
+/** Reason why a group that no model has looked at proves nothing. */
+const BY_WORDING_ONLY = "Grouped by similar wording; no model has checked that these people share a problem";
 
 export interface TriangulateOptions {
-  maxAtoms?: number;
+  maxStatements?: number;
   similarityThreshold?: number;
   maxClusterSize?: number;
   maxClusters?: number;
-  /** Optional semantic embedding client (Cloudflare AI / OpenRouter / Gemini / Ollama). */
+  /** Finds the problems that several people share. Without it, items are grouped by similar wording. */
+  llm?: LlmClient;
+  /** Sorts out problems that only the vendor can solve. */
+  screenLlm?: LlmClient;
+  /** Semantic embeddings for grouping by similar wording (Cloudflare AI / OpenRouter / Gemini / Ollama). */
   embedder?: EmbeddingClient;
-  /** Optional fast LLM for Stage 3.5 Cluster Coherence & Odd-One-Out auditing. */
-  auditorLlm?: LlmClient;
+  onWarning?: (message: string) => void;
+  now?: Date;
 }
 
-interface WorkingCluster {
-  indices: number[];
+interface Group {
   atoms: SignalAtomRecord[];
-  coherenceScore: number;
-  coherenceNote: string | null;
+  /** The shared problem as a model described it, or null when the items only have similar wording. */
+  problem: string | null;
+  /** The stored problem that this group was built around. */
+  known?: KnownProblem;
+  /** 1-5; 4 means the same problem in slightly different settings. */
+  coherence: number;
 }
 
 /** Mega-brands that appear incidentally in unrelated text ("Google Sheets", "Amazon shipping", …). */
@@ -64,60 +100,191 @@ function buildProblemEmbeddingText(atom: SignalAtomRecord, cleanSummary: string)
 }
 
 /**
- * Stage 3: Semantic Cross-Pillar Signal Triangulation + Stage 3.5 Coherence Auditing.
+ * Group statements into themes and rank them by how well their demand is proven.
  *
- * Anti-false-merge guarantees:
- * 1. Cross-jurisdiction hard guard (e.g., Bosnia FX regulation vs. US SEC rule cannot merge).
- * 2. Semantic embeddings (when configured) paired with boilerplate-stripped TF-IDF + concrete domain tokens.
- * 3. Order-independent average-linkage agglomerative clustering with a minimum pairwise floor (eliminates chaining).
- * 4. Optional Stage 3.5 LLM "Odd-One-Out" Cluster Auditor to eject unrelated atoms & reject mashups.
- * 5. Depth-weighted Triangulation Score rewarding real recurrence, velocity, B2B/WTP depth — not N=2 flukes.
+ * A theme is one specific problem, not one product: five people who are unhappy with the same app for five
+ * reasons prove nothing. A model finds the shared problems; code checks the ids and counts the people.
+ * Without a model, items are grouped by similar wording, which is a much weaker test.
+ *
+ * Problems from earlier runs keep their statements and their identity. Those shown to the user are checked
+ * again in every run, whatever their rank.
  */
 export async function triangulateSignals(
   repo: SignalRepository,
   options: TriangulateOptions = {},
 ): Promise<TriangulatedCluster[]> {
-  const atoms = await repo.listSignalAtoms({ limit: options.maxAtoms ?? 600 });
-  if (atoms.length === 0) return [];
+  const now = options.now ?? new Date();
+  const since = new Date(now.getTime() - THEME_WINDOW_DAYS * 86_400_000).toISOString();
+  const warn = options.onWarning ?? (() => {});
+  const [stored, context] = await Promise.all([repo.listKnownProblems(), repo.listThemeAtoms("context", since, MAX_CONTEXT_ITEMS)]);
+  const demand = await loadDemand(repo, stored, since, options.maxStatements ?? MAX_STATEMENTS, warn);
+  if (demand.length + context.length === 0) return repo.replaceClusters([]);
 
-  const maxClusterSize = options.maxClusterSize ?? 18;
-  const cleanSummaries = atoms.map((a) => stripIndustrySuffix(a.summary, a.industry));
+  const products = new Map((await repo.listPaidProducts({ anchors: productAnchors(demand) })).map((p) => [p.anchor, p]));
+  const vocabulary = readVocabulary([...demand, ...context]);
 
-  // Build boilerplate-stripped lexical vectors (always available as $0 fallback + hybrid signal)
-  const rawDocs = atoms.map((a, i) => {
-    const inc = normalizeIncumbent(a.incumbentOrTool) ? a.incumbentOrTool : "";
-    const kws = a.keywords.join(" ");
-    const jtbd = `${a.jobToBeDone || ""} ${a.brokenConstraint || ""}`;
-    return tokenize(`${kws} ${kws} ${inc} ${cleanSummaries[i]} ${jtbd} ${truncate(a.quoteEvidence, 160)}`);
-  });
+  const found = await groupByProblem(demand, stored, options.llm);
+  if (found.error) {
+    warn(`${found.unread.length} of ${demand.length} statements were grouped by similar wording only, because the model failed: ${found.error}`);
+  }
+  const groups: Group[] = found.groups.map((g) => ({ ...g, atoms: [...g.atoms, ...contextFor(g.atoms, context)], coherence: 4 }));
+  if (found.unread.length > 1) {
+    if (found.unread.length > MAX_COMPARED_ATOMS) warn(`${found.unread.length - MAX_COMPARED_ATOMS} statements were not grouped at all, because no model could read them`);
+    groups.push(...(await groupBySimilarity(repo, [...found.unread, ...context].slice(0, MAX_COMPARED_ATOMS), vocabulary, options)));
+  }
 
-  const boilerplate = detectSourceBoilerplate(atoms, rawDocs);
-  const docs = rawDocs.map((tokens, i) => {
-    const bp = boilerplate.get(atoms[i].source);
-    return (bp ? tokens.filter((t) => !bp.has(t)) : tokens).join(" ");
-  });
-
-  const atomTokens = atoms.map((a, i) => {
-    const toks = concreteTokens(
-      `${a.keywords.join(" ")} ${cleanSummaries[i]} ${a.jobToBeDone || ""} ${normalizeIncumbent(a.incumbentOrTool) ? a.incumbentOrTool : ""}`,
-    );
-    const bp = boilerplate.get(a.source);
-    if (bp) for (const t of bp) toks.delete(t);
-    return toks;
-  });
-
-  const atomKeywords = atoms.map((a) => {
-    const bp = boilerplate.get(a.source);
-    return a.keywords.filter((k) => {
-      const toks = [...concreteTokens(k)];
-      return toks.length > 0 && (!bp || toks.some((t) => !bp.has(t)));
+  const hashes = identifyProblems(groups.map((g) => ({ statements: g.atoms.filter(isDemand).map((a) => a.rawItemId), known: g.known })), stored);
+  const checks = await repo.getThemeChecks(hashes);
+  const assess = (group: Group, check: ThemeCheck | undefined) => {
+    const evidence = assessEvidence({
+      atoms: group.atoms,
+      products: productsOf(group.atoms, products),
+      coherence: { score: group.coherence, note: group.problem ? null : BY_WORDING_ONLY },
+      check,
+      now,
     });
+    return { evidence, score: themeScore(evidence, group.coherence, check) };
+  };
+  const all = groups.map((group, i) => ({ group, hash: hashes[i], ...assess(group, checks.get(hashes[i])) })).sort((a, b) => b.score - a.score);
+
+  // What the user dismissed takes no place among the themes. It still collects its statements, or they would come back as a new problem.
+  const dismissed = new Set(stored.filter((p) => p.dismissed).map((p) => problemHash(p.opportunityKey)));
+  await repo.saveOpportunityItems(
+    all.filter((t) => dismissed.has(t.hash)).map((t) => ({ opportunityKey: problemKey(t.hash), rawItemIds: t.group.atoms.map((a) => a.rawItemId) })),
+  );
+  const open = all.filter((t) => !dismissed.has(t.hash));
+  const best = new Set(open.filter(perMarket(MAX_THEMES_PER_MARKET, (t) => t.group.atoms)).slice(0, options.maxClusters ?? DEFAULT_MAX_THEMES));
+  const listed = new Set(stored.filter((p) => p.listed).map((p) => problemHash(p.opportunityKey)));
+  const themes = open.filter((t) => best.has(t) || listed.has(t.hash));
+
+  if (options.screenLlm?.enabled) {
+    const unscreened = themes.filter(({ evidence }) => evidence.gates.every((g) => g.passed || (g.id === "solvable" && g.unchecked)) && !evidence.passed);
+    const screened = await screenThemes(unscreened.map((t) => ({ hash: t.hash, problem: t.group.problem ?? "", atoms: t.group.atoms })), options.screenLlm);
+    await repo.saveThemeChecks(screened.checks);
+    const missing = unscreened.length - screened.checks.size;
+    if (missing > 0) {
+      warn(`${missing} of ${unscreened.length} themes were not screened for problems that only the vendor can solve: ${screened.error ?? "the model left them out"}`);
+    }
+    for (const t of themes) {
+      const check = screened.checks.get(t.hash);
+      if (check) Object.assign(t, assess(t.group, check));
+    }
+    themes.sort((a, b) => b.score - a.score);
+  }
+
+  const usedSlugs = new Set<string>();
+  const clusters = themes.map(({ group, evidence, hash, score }) => {
+    const { atoms: members, problem, known, coherence } = group;
+    const pillars = [...new Set(members.map((a) => a.pillar))] as PillarId[];
+    const vectors = [...new Set(members.map((a) => a.signalVector))] as SignalVector[];
+    const topKeywords = byFrequency(members.flatMap((a) => vocabulary.keywords.get(a.id) ?? []))
+      .filter(isInformativeKeyword)
+      .slice(0, 8);
+    const industries = byFrequency(members.map((a) => a.industry))
+      .filter((industry, _i, all) => industry !== "Cross-Industry / General" || all.length === 1)
+      .slice(0, 3);
+
+    const product = products.get(productAnchor(members) ?? "")?.name ?? mostCommonIncumbent(members.filter(isDemand));
+    const title = known?.name ?? (problem ? nameWithProduct(problem, product) : buildClusterTitle(topKeywords, product, vocabulary.templateWords));
+    let slug = slugify(title);
+    for (let suffix = 2; usedSlugs.has(slug); suffix++) slug = `${slugify(title)}-${suffix}`;
+    usedSlugs.add(slug);
+
+    return {
+      slug,
+      title,
+      themeSummary: buildThemeSummary(evidence, topKeywords),
+      industries,
+      pillars,
+      vectors,
+      pillarCount: pillars.length,
+      vectorCount: vectors.length,
+      atomCount: members.length,
+      triangulationScore: Math.round(score * 10) / 10,
+      topKeywords,
+      atomIds: members.map((a) => a.id),
+      coherenceScore: coherence,
+      coherenceNote: problem ? null : BY_WORDING_ONLY,
+      clusterHash: hash,
+    };
   });
+  return repo.replaceClusters(clusters);
+}
 
-  const allBoilerplate = new Set<string>();
-  for (const set of boilerplate.values()) for (const t of set) allBoilerplate.add(t);
+/**
+ * The newest statements that show demand, and those of established problems beyond the limit. When nobody has
+ * written about a listed problem for a year, its old statements come along, or it would stay listed unchecked.
+ */
+async function loadDemand(
+  repo: SignalRepository,
+  stored: KnownProblem[],
+  since: string,
+  limit: number,
+  warn: (message: string) => void,
+): Promise<SignalAtomRecord[]> {
+  const newest = await repo.listThemeAtoms("demand", since, limit + 1);
+  const demand = newest.slice(0, limit);
+  const isCut = newest.length > limit;
+  if (isCut) warn(`Only the newest ${limit.toLocaleString("en-US")} statements were grouped; older ones count only for problems that are known already`);
 
-  const tfidfVectors = buildTfIdfVectors(docs);
+  const loaded = new Set(demand.map((a) => a.rawItemId));
+  const incomplete = stored.filter((p) => p.keep && (isCut || (p.listed && !p.statements.some((id) => loaded.has(id)))));
+  const older = await repo.getAtomsByRawItemIds([...new Set(incomplete.flatMap((p) => p.statements))].filter((id) => !loaded.has(id)));
+  const recent = new Set([...loaded, ...older.filter((a) => a.publishedAt >= since).map((a) => a.rawItemId)]);
+  const silent = new Set(incomplete.filter((p) => p.listed && !p.statements.some((id) => recent.has(id))).flatMap((p) => p.statements));
+  return [...demand, ...older.filter((a) => recent.has(a.rawItemId) || silent.has(a.rawItemId))];
+}
+
+interface Vocabulary {
+  /** Words of each atom without the collector's template words, by atom id. */
+  docs: Map<number, string>;
+  tokens: Map<number, Set<string>>;
+  keywords: Map<number, string[]>;
+  templateWords: Set<string>;
+}
+
+function readVocabulary(atoms: SignalAtomRecord[]): Vocabulary {
+  const rawDocs = atoms.map((a) => {
+    const kws = a.keywords.join(" ");
+    const inc = normalizeIncumbent(a.incumbentOrTool) ? a.incumbentOrTool : "";
+    const jtbd = `${a.jobToBeDone || ""} ${a.brokenConstraint || ""}`;
+    return tokenize(`${kws} ${kws} ${inc} ${stripIndustrySuffix(a.summary, a.industry)} ${jtbd} ${truncate(a.quoteEvidence, 160)}`);
+  });
+  const boilerplate = detectSourceBoilerplate(atoms, rawDocs);
+  const vocabulary: Vocabulary = {
+    docs: new Map(),
+    tokens: new Map(),
+    keywords: new Map(),
+    templateWords: new Set([...boilerplate.values()].flatMap((words) => [...words])),
+  };
+  atoms.forEach((a, i) => {
+    const template = boilerplate.get(a.source) ?? new Set<string>();
+    const inc = normalizeIncumbent(a.incumbentOrTool) ? a.incumbentOrTool : "";
+    const tokens = concreteTokens(`${a.keywords.join(" ")} ${stripIndustrySuffix(a.summary, a.industry)} ${a.jobToBeDone || ""} ${inc}`);
+    vocabulary.docs.set(a.id, rawDocs[i].filter((t) => !template.has(t)).join(" "));
+    vocabulary.tokens.set(a.id, new Set([...tokens].filter((t) => !template.has(t))));
+    vocabulary.keywords.set(a.id, a.keywords.filter((k) => [...concreteTokens(k)].some((t) => !template.has(t))));
+  });
+  return vocabulary;
+}
+
+/**
+ * Average-linkage clustering by meaning (embeddings) or word overlap.
+ *
+ * - Items never join across two countries' rules.
+ * - A minimum pairwise floor stops chains of loosely related items.
+ * - A group needs at least one person who has the problem. News and launches alone are not a theme.
+ */
+async function groupBySimilarity(
+  repo: SignalRepository,
+  atoms: SignalAtomRecord[],
+  vocabulary: Vocabulary,
+  options: TriangulateOptions,
+): Promise<Group[]> {
+  const maxClusterSize = options.maxClusterSize ?? 40;
+  const cleanSummaries = atoms.map((a) => stripIndustrySuffix(a.summary, a.industry));
+  const tfidfVectors = buildTfIdfVectors(atoms.map((a) => vocabulary.docs.get(a.id) ?? ""));
+  const atomTokens = atoms.map((a) => vocabulary.tokens.get(a.id) ?? new Set<string>());
   const incumbents = atoms.map((a) => normalizeIncumbent(a.incumbentOrTool));
   const jurisdictions = atoms.map((a) => normalizeJurisdiction(a.jurisdiction));
 
@@ -208,11 +375,21 @@ export async function triangulateSignals(
 
   pairEdges.sort((a, b) => b.sim - a.sim);
 
+  // "Same problem here" replies in one forum thread belong together from the start
   const memberToCluster = new Int32Array(n);
   const clustersMap = new Map<number, number[]>();
+  const clusterOfThread = new Map<string, number>();
   for (let i = 0; i < n; i++) {
-    memberToCluster[i] = i;
-    clustersMap.set(i, [i]);
+    const thread = atoms[i].evidence?.thread;
+    const home = thread ? clusterOfThread.get(thread) : undefined;
+    if (home !== undefined) {
+      memberToCluster[i] = home;
+      clustersMap.get(home)!.push(i);
+    } else {
+      memberToCluster[i] = i;
+      clustersMap.set(i, [i]);
+      if (thread) clusterOfThread.set(thread, i);
+    }
   }
 
   const minChainFloor = hasEmbeddings ? MIN_CHAIN_FLOOR_EMBED : MIN_CHAIN_FLOOR_TFIDF;
@@ -262,11 +439,11 @@ export async function triangulateSignals(
     clustersMap.delete(dropId);
   }
 
-  let working: WorkingCluster[] = [];
+  const groups: Group[] = [];
   for (const indices of clustersMap.values()) {
     if (indices.length < 2) continue;
     const members = indices.map((idx) => atoms[idx]);
-    // Compute deterministic intra-cluster coherence (1..5)
+    if (!members.some(isDemand)) continue;
     let pairSum = 0;
     let pairCnt = 0;
     for (let a = 0; a < indices.length; a++) {
@@ -275,157 +452,71 @@ export async function triangulateSignals(
         pairCnt++;
       }
     }
-    const avgInternal = pairCnt > 0 ? pairSum / pairCnt : 0;
-    const baseCoherence = hasEmbeddings
-      ? Math.max(2.5, Math.min(5, 2 + avgInternal * 3.8))
-      : Math.max(3.0, Math.min(5, 3 + avgInternal * 4.5));
-
-    working.push({
-      indices,
-      atoms: members,
-      coherenceScore: Math.round(baseCoherence * 10) / 10,
-      coherenceNote: null,
-    });
+    const similarity = pairSum / pairCnt;
+    const coherence = hasEmbeddings
+      ? Math.max(2.5, Math.min(5, 2 + similarity * 3.8))
+      : Math.max(3.0, Math.min(5, 3 + similarity * 4.5));
+    groups.push({ atoms: members, problem: null, coherence: Math.round(coherence * 10) / 10 });
   }
-
-  // Pre-rank so Stage 3.5 LLM Auditor inspects only the top candidate clusters
-  const scoredPreliminary = working
-    .map((wc) => ({ wc, previewScore: computeTriangulationScore(wc.atoms, wc.coherenceScore) }))
-    .sort((a, b) => b.previewScore - a.previewScore)
-    .slice(0, Math.max(options.maxClusters ?? 25, 20));
-
-  working = scoredPreliminary.map((x) => x.wc);
-
-  // Stage 3.5: Optional LLM "Cluster Auditor & Odd-One-Out" gate (kills Frankenstein mashups!)
-  if (options.auditorLlm?.enabled && budgetRemaining(options.auditorLlm.budget) >= 1 && working.length > 0) {
-    working = await auditClustersWithLlm(working, options.auditorLlm);
-  }
-
-  // Build final ranked cluster objects
-  const usedSlugs = new Set<string>();
-  const finalClusters = working
-    .filter((c) => c.atoms.length >= 2 && c.coherenceScore >= 2.2)
-    .map((c) => {
-      const distinctPillars = [...new Set(c.atoms.map((a) => a.pillar))] as PillarId[];
-      const distinctVectors = [...new Set(c.atoms.map((a) => a.signalVector))] as SignalVector[];
-      const score = computeTriangulationScore(c.atoms, c.coherenceScore);
-
-      const kwCounts = new Map<string, number>();
-      const indCounts = new Map<string, number>();
-      for (const idx of c.indices) {
-        const atom = atoms[idx];
-        indCounts.set(atom.industry, (indCounts.get(atom.industry) ?? 0) + 1);
-        for (const kw of atomKeywords[idx]) {
-          kwCounts.set(kw, (kwCounts.get(kw) ?? 0) + 1);
-        }
-      }
-
-      const topKeywords = [...kwCounts.entries()]
-        .filter(([k]) => isInformativeKeyword(k))
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 8)
-        .map(([k]) => k);
-
-      const topIndustries = [...indCounts.entries()]
-        .sort((a, b) => b[1] - a[1])
-        .map(([ind]) => ind)
-        .filter((ind, idx, arr) => ind !== "Cross-Industry / General" || arr.length === 1)
-        .slice(0, 3);
-
-      const topIncumbent = mostCommonIncumbent(c.atoms);
-      const title = buildClusterTitle(topIndustries[0] || "Cross-Industry", topKeywords, topIncumbent, allBoilerplate);
-      let slug = slugify(title);
-      let suffix = 2;
-      while (usedSlugs.has(slug)) {
-        slug = `${slugify(title)}-${suffix++}`;
-      }
-      usedSlugs.add(slug);
-
-      const themeSummary = buildThemeSummary(c.atoms, distinctPillars, distinctVectors, topIndustries, topKeywords);
-      const atomIds = c.atoms.map((a) => a.id);
-      const clusterHash = sha256(
-        JSON.stringify({
-          atomIds: [...atomIds].sort((a, b) => a - b),
-          incumbent: topIncumbent || "",
-          keywords: topKeywords.slice(0, 5),
-        }),
-      ).slice(0, 16);
-
-      return {
-        slug,
-        title,
-        themeSummary,
-        industries: topIndustries,
-        pillars: distinctPillars,
-        vectors: distinctVectors,
-        pillarCount: distinctPillars.length,
-        vectorCount: distinctVectors.length,
-        atomCount: c.atoms.length,
-        triangulationScore: Math.round(score * 10) / 10,
-        topKeywords,
-        atomIds,
-        coherenceScore: c.coherenceScore,
-        coherenceNote: c.coherenceNote,
-        clusterHash,
-      };
-    })
-    .sort((a, b) => b.triangulationScore - a.triangulationScore)
-    .slice(0, options.maxClusters ?? 25);
-
-  return repo.replaceClusters(finalClusters);
+  return groups;
 }
 
-/**
- * Rebalanced Triangulation Score:
- * - Scales diversity bonuses by depthWeight so 2-atom flukes can't outrank deep multi-user pain.
- * - Rewards temporal recurrence (distinct days), B2B/dev buyer quality, daily/weekly frequency, and coherence.
- */
-export function computeTriangulationScore(atoms: SignalAtomRecord[], coherenceScore = 4.0): number {
-  const distinctPillars = new Set(atoms.map((a) => a.pillar));
-  const distinctSources = new Set(atoms.map((a) => a.source));
-  const distinctVectors = new Set(atoms.map((a) => a.signalVector));
-  const avgUrgency = atoms.reduce((acc, a) => acc + a.urgencyScore, 0) / Math.max(1, atoms.length);
+/** Pitches from the same thread, then news and launches that name the product people complain about, newest first. */
+function contextFor(members: SignalAtomRecord[], others: SignalAtomRecord[]): SignalAtomRecord[] {
+  const threads = new Set(members.map((a) => a.evidence?.thread).filter(Boolean));
+  const sameThread = (a: SignalAtomRecord) => threads.has(a.evidence?.thread ?? null);
+  const names = [...new Set(members.map((a) => productWords(a.incumbentOrTool)))].filter((n) => n.length >= 4 && !BROAD_INCUMBENTS.has(n));
+  const sameProduct = (a: string, b: string) => a === b || a.startsWith(`${b} `) || b.startsWith(`${a} `);
+  return others
+    .filter((a) => {
+      // A reply in another thread is about another problem, even when the product is the same
+      if (a.evidence?.thread) return sameThread(a);
+      const name = productWords(a.incumbentOrTool);
+      return name.length >= 4 && names.some((n) => sameProduct(n, name));
+    })
+    .sort((a, b) => Number(sameThread(b)) - Number(sameThread(a)) || b.publishedAt.localeCompare(a.publishedAt))
+    .slice(0, MAX_CONTEXT_PER_THEME);
+}
 
-  const hasPain = distinctVectors.has("pain_friction");
-  const hasWtp = distinctVectors.has("willingness_to_pay");
-  const hasTrigger = distinctVectors.has("timing_trigger");
-  const hasEnabler = distinctVectors.has("capability_enabler");
-  const onlySaturation = distinctVectors.size === 1 && distinctVectors.has("market_saturation");
+function productWords(name: string): string {
+  return (normalizeIncumbent(name) ?? "").replace(/[^a-z0-9]+/g, " ").replace(/^the /, "").trim();
+}
 
-  // Depth damping: N=2 gets 0.45x diversity bonus; N=3 gets 0.8x; N>=4 gets 1.0x
-  const depthWeight = atoms.length <= 2 ? 0.45 : atoms.length === 3 ? 0.8 : 1.0;
+function byFrequency(values: string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([v]) => v);
+}
 
-  let score =
-    distinctPillars.size * 16 * depthWeight +
-    distinctSources.size * 7 * depthWeight +
-    distinctVectors.size * 12 * depthWeight +
-    Math.min(26, atoms.length * 3.2) +
-    avgUrgency * 4.5;
+/** "Zephyr: exported reports lose their charts", unless the problem already names the product. */
+function nameWithProduct(problem: string, product: string | null): string {
+  if (!product) return problem;
+  const short = product.split(/\s[-–—]\s|:\s/)[0].trim();
+  const words = [...concreteTokens(short)];
+  const named = concreteTokens(problem);
+  return words.some((w) => named.has(w)) ? problem : `${truncate(short, 50)}: ${problem}`;
+}
 
-  if (hasPain && hasWtp) score += 18 * depthWeight;
-  if (hasPain && hasTrigger) score += 12 * depthWeight;
-  if (hasPain && hasEnabler) score += 10 * depthWeight;
-  if (hasWtp && hasTrigger && (hasPain || hasEnabler)) score += 14 * depthWeight;
+/** Array filter that keeps the first `limit` entries of each market. Themes about no known product are all kept. */
+function perMarket<T>(limit: number, atomsOf: (entry: T) => SignalAtomRecord[]) {
+  const kept = new Map<string, number>();
+  return (entry: T) => {
+    const anchor = productAnchor(atomsOf(entry));
+    if (!anchor) return true;
+    const n = (kept.get(marketOf(anchor)) ?? 0) + 1;
+    kept.set(marketOf(anchor), n);
+    return n <= limit;
+  };
+}
 
-  // Recurrence across distinct calendar days (recurring real pain > one-day blip)
-  const distinctDays = new Set(atoms.map((a) => (a.publishedAt || a.createdAt || "").slice(0, 10)).filter(Boolean)).size;
-  score += Math.min(10, Math.max(0, distinctDays - 1) * 2.5);
+/** Evidence score, reduced when the items may not describe one problem, or when solving it is not worth much to a founder. */
+function themeScore(evidence: EvidenceAssessment, coherence: number, check: ThemeCheck | undefined): number {
+  const worth = !check ? 1 : !check.solvable ? VENDOR_ONLY_FACTOR : check.stakes === "friction" ? FRICTION_FACTOR : 1;
+  return evidence.score * Math.max(0.4, Math.min(1, coherence / 4)) * worth;
+}
 
-  // Commercial quality bonus: B2B/developer buyers & daily/weekly recurring friction
-  const commercialShare =
-    atoms.filter((a) => a.buyerType === "b2b_smb" || a.buyerType === "b2b_midmarket" || a.buyerType === "developer").length /
-    Math.max(1, atoms.length);
-  const recurringShare =
-    atoms.filter((a) => a.painFrequency === "daily" || a.painFrequency === "weekly").length /
-    Math.max(1, atoms.length);
-  score += commercialShare * 7 + recurringShare * 5;
-
-  // Coherence calibration (4.0 = neutral 1.0x; 5.0 = 1.12x; 2.5 = 0.65x)
-  const coherenceFactor = Math.max(0.5, Math.min(1.15, 0.25 + coherenceScore * 0.1875));
-  score *= coherenceFactor;
-
-  if (onlySaturation) score *= 0.25;
-  return score;
+function productsOf(atoms: SignalAtomRecord[], products: Map<string, MarketProduct>): MarketProduct[] {
+  return productAnchors(atoms).flatMap((anchor) => products.get(anchor) ?? []);
 }
 
 async function loadOrComputeEmbeddings(
@@ -452,8 +543,7 @@ async function loadOrComputeEmbeddings(
     }
 
     if (missing.length > 0) {
-      // Cap freshly embedded atoms per sweep to stay lean on D1 & subrequests
-      const toEmbed = missing.slice(0, 240);
+      const toEmbed = missing.slice(0, MAX_COMPARED_ATOMS);
       const vectors = await embedder.embedTexts(toEmbed.map((m) => m.text));
       const toCache: Array<{ atomId: number; model: string; vector: number[] }> = [];
       for (let i = 0; i < toEmbed.length && i < vectors.length; i++) {
@@ -470,96 +560,6 @@ async function loadOrComputeEmbeddings(
     );
   }
   return result;
-}
-
-async function auditClustersWithLlm(
-  clusters: WorkingCluster[],
-  llm: LlmClient,
-): Promise<WorkingCluster[]> {
-  // Audit up to 16 top clusters in 2 compact batches of 8 (max 2 cheap LLM calls!)
-  const maxAudit = Math.min(16, clusters.length);
-  const batchSize = 8;
-  const audited = [...clusters];
-
-  for (let start = 0; start < maxAudit; start += batchSize) {
-    if (budgetRemaining(llm.budget) <= 0) break;
-    const slice = audited.slice(start, start + batchSize);
-    const payload = slice.map((c, offset) => ({
-      clusterIndex: start + offset,
-      atoms: c.atoms.slice(0, 12).map((a) => ({
-        id: a.id,
-        source: a.source,
-        vector: a.signalVector,
-        incumbent: a.incumbentOrTool,
-        jurisdiction: a.jurisdiction || "global",
-        job: a.jobToBeDone || a.summary,
-        summary: truncate(a.summary, 150),
-      })),
-    }));
-
-    const systemPrompt = `You are a ruthless Cluster Coherence Auditor preventing false merges in a business-opportunity pipeline.
-For each cluster, inspect whether the atoms genuinely describe ONE coherent market problem, product ecosystem, or opportunity space.
-REJECT (coherenceScore 1-2) accidental keyword mashups — e.g.:
-- Different countries' unrelated regulations glued together (e.g., Bosnia FX + US SEC)
-- Random AI model release glued to an unrelated 3D/art showcase
-- Generic programming tutorials glued to a single stdlib bug
-- Generic software-engineer job ads glued to unrelated pricing page diffs
-
-Eject any individual odd-one-out atom IDs that do not belong with the core cluster.
-Return strict JSON:
-{
-  "audits": [
-    {
-      "clusterIndex": number,
-      "coherenceScore": 1-5,
-      "ejectAtomIds": [number],
-      "note": "1 short crisp sentence explaining coherence or why atoms were ejected"
-    }
-  ]
-}`;
-
-    try {
-      const res = await llm.completeJson<{
-        audits?: Array<{
-          clusterIndex: number;
-          coherenceScore?: number;
-          ejectAtomIds?: number[];
-          note?: string;
-        }>;
-      }>(systemPrompt, JSON.stringify({ clusters: payload }), 1800);
-
-      for (const a of res.audits ?? []) {
-        const target = audited[a.clusterIndex];
-        if (!target) continue;
-        const ejectSet = new Set((a.ejectAtomIds ?? []).map(Number));
-        if (ejectSet.size > 0) {
-          const keptIndices: number[] = [];
-          const keptAtoms: SignalAtomRecord[] = [];
-          for (let k = 0; k < target.atoms.length; k++) {
-            if (!ejectSet.has(target.atoms[k].id)) {
-              keptIndices.push(target.indices[k]);
-              keptAtoms.push(target.atoms[k]);
-            }
-          }
-          target.indices = keptIndices;
-          target.atoms = keptAtoms;
-        }
-        if (Number.isFinite(a.coherenceScore)) {
-          target.coherenceScore = Math.max(1, Math.min(5, Number(a.coherenceScore)));
-        }
-        if (a.note) {
-          target.coherenceNote = truncate(a.note.trim(), 220);
-        }
-      }
-    } catch (error) {
-      console.warn(
-        `[triangulate] Cluster audit batch skipped: ${error instanceof Error ? error.message.slice(0, 150) : String(error)}`,
-      );
-      break;
-    }
-  }
-
-  return audited;
 }
 
 /**
@@ -602,21 +602,9 @@ function mostCommonIncumbent(atoms: SignalAtomRecord[]): string | null {
   return top.name;
 }
 
-function titleCase(k: string): string {
-  return k.replace(/(^|[\s/-])(\w)/g, (_m, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`);
-}
-
-/**
- * Build "Industry: Incumbent & Kw1 / Kw2 / Kw3" with de-duplication.
- */
-function buildClusterTitle(
-  industry: string,
-  keywords: string[],
-  incumbent: string | null,
-  ignoreTokens: Set<string> = new Set(),
-): string {
+/** "Event Tickets: ticketing plugin price increase, legacy pricing", or only the keywords without a product. */
+function buildClusterTitle(keywords: string[], incumbent: string | null, ignoreTokens: Set<string> = new Set()): string {
   const covered = new Set<string>(ignoreTokens);
-  for (const t of tokenize(industry)) covered.add(t);
   if (incumbent) for (const t of tokenize(incumbent)) covered.add(t);
 
   const picked: string[] = [];
@@ -625,22 +613,17 @@ function buildClusterTitle(
     const toks = [...concreteTokens(k)];
     if (toks.length === 0) continue;
     if (toks.every((t) => covered.has(t))) continue;
-    picked.push(titleCase(k));
+    picked.push(k);
     for (const t of toks) covered.add(t);
   }
-  const keySlice = picked.join(" / ");
-  const focus = incumbent ? `${incumbent}${keySlice ? ` & ${keySlice}` : ""}` : keySlice || "Emerging Signal Convergence";
-  return truncate(`${industry}: ${focus}`, 95);
+  const problem = picked.join(", ");
+  if (!incumbent) return truncate(problem ? problem[0].toUpperCase() + problem.slice(1) : "Unnamed problem", 110);
+  return truncate(problem ? `${truncate(incumbent, 60)}: ${problem}` : incumbent, 110);
 }
 
-function buildThemeSummary(
-  atoms: SignalAtomRecord[],
-  pillars: PillarId[],
-  vectors: SignalVector[],
-  industries: string[],
-  keywords: string[],
-): string {
-  const sources = [...new Set(atoms.map((a) => a.source))];
-  const vectorLabels = vectors.map((v) => v.replace(/_/g, " ")).join(", ");
-  return `${atoms.length} converging signals across ${pillars.length} pillar(s) (${sources.slice(0, 4).join(", ")}${sources.length > 4 ? ` +${sources.length - 4}` : ""}) spanning ${industries.join(", ")}. Active vectors: ${vectorLabels}. Core themes: ${keywords.slice(0, 5).join(", ")}.`;
+function buildThemeSummary(evidence: EvidenceAssessment, keywords: string[]): string {
+  const { voices, origins, moneyLevel, newestAt } = evidence;
+  const people = `${voices} ${voices === 1 ? "person" : "people"}`;
+  const where = origins.length > 0 ? ` on ${origins.slice(0, 4).join(", ")}` : "";
+  return `${people}${where}. Money evidence: ${MONEY_LEVEL_LABEL[moneyLevel]}.${newestAt ? ` Newest statement: ${newestAt}.` : ""} Keywords: ${keywords.slice(0, 5).join(", ")}.`;
 }

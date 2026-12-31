@@ -3,12 +3,14 @@ import { ALL_COLLECTORS, isCollectorEnabled, runCollectors } from "../collectors
 import type { AppConfig } from "../config.js";
 import type { SignalRepository, StoredJobRecord } from "../db/repository.js";
 import { createEmbeddingClient } from "../llm/embeddings.js";
-import { createLlmBudget, createLlmClient } from "../llm/provider.js";
+import { applyPreflight } from "../llm/preflight.js";
+import { createLlmBudget, createStageLlmClient, type LlmCallBudget } from "../llm/provider.js";
 import type { JobBackend, JobKind, JobParams, JobState, LaunchResult } from "../server/app.js";
-import { extractSignals } from "./extractor.js";
-import { sendDigestWebhooks } from "./runner.js";
-import { synthesizeOpportunitiesDetailed } from "./synthesizer.js";
-import { triangulateSignals } from "./triangulator.js";
+import { extractSignals, requeueUnreviewedItems } from "./extractor.js";
+import { assessRunHealth, jobOutcome, summarizeRun, UNGRADED_REASON, type RunFacts, type RunHealth } from "./health.js";
+import { checkModels, sendDigestWebhooks } from "./runner.js";
+import { MAX_BRIEFS_PER_RUN, synthesizeOpportunitiesDetailed } from "./synthesizer.js";
+import { GROUPING_CALLS, triangulateSignals } from "./triangulator.js";
 
 /**
  * Minimal durable step runner matching Cloudflare's `WorkflowStep.do(name, callback)`.
@@ -20,10 +22,27 @@ export interface WorkflowStepRunner {
 }
 
 const COLLECTORS_PER_STEP = 8;
-const EXTRACT_ITEMS_PER_STEP = 36; // 3 LLM batches of 12 per durable step
-const MAX_EXTRACT_STEPS = 30; // Up to 1,080 items per run
-const SYNTH_CLUSTERS_PER_STEP = 2; // Up to 4 LLM calls (Generator + Critic x2) per durable step
-const STALE_JOB_MS = 30 * 60_000;
+const EXTRACT_ITEMS_PER_STEP = 40; // 4 LLM batches of 10
+const MAX_EXTRACT_STEPS = 30; // Up to 1,200 items per run
+const SYNTH_THEMES_PER_STEP = 4;
+const STALE_JOB_MS = 60 * 60_000;
+
+/**
+ * The run's budget for one step. It goes on from what the run has spent already, and every request is stored:
+ * a step can stop halfway and start again in another process, where nothing in memory is left.
+ */
+async function openBudget(config: AppConfig, repo: SignalRepository, jobId: string): Promise<LlmCallBudget> {
+  const spent = await repo.getRunSpend(jobId);
+  const budget = createLlmBudget(config.maxLlmCallsPerRun, config.maxLlmCostPerRunUsd);
+  budget.used = spent.calls;
+  budget.costUsd = spent.costUsd;
+  budget.onSpend = () =>
+    repo.saveRunSpend(jobId, { calls: budget.used, costUsd: budget.costUsd }).catch((error) => {
+      // The reply is paid for, so it must not get lost over this
+      console.warn(`[workflow] Could not store what the run has spent: ${error instanceof Error ? error.message.slice(0, 160) : String(error)}`);
+    });
+  return budget;
+}
 
 export interface WorkflowRunOutput {
   jobId: string;
@@ -37,6 +56,8 @@ export interface WorkflowRunOutput {
   opportunitiesCount: number;
   quarantinedCount: number;
   llmCallsUsed: number;
+  llmCostUsd: number;
+  health: RunHealth;
   warnings: string[];
 }
 
@@ -46,8 +67,8 @@ export interface WorkflowRunOutput {
  * Every stage runs in small, retriable `step.do(...)` chunks so:
  * - Each step stays well below Workers Paid CPU & subrequest ceilings
  * - Noise filtering, embeddings, extraction & synthesis checkpoint directly to D1
- * - `MAX_LLM_CALLS_PER_RUN` is strictly enforced across durable steps
- * - Unchanged clusters skip LLM regeneration via cluster_hash delta caching
+ * - `MAX_LLM_CALLS_PER_RUN` and `MAX_LLM_COST_PER_RUN_USD` hold across all steps
+ * - Themes whose evidence has not changed keep their brief
  */
 export async function executeSignalWorkflowSteps(
   config: AppConfig,
@@ -58,7 +79,6 @@ export async function executeSignalWorkflowSteps(
 ): Promise<WorkflowRunOutput> {
   const { jobId, kind, params } = payload;
   const startedMs = Date.now();
-  const topClusters = 12;
   const warnings: string[] = [];
 
   try {
@@ -89,8 +109,7 @@ export async function executeSignalWorkflowSteps(
     // -------------------------------------------------------------------------
     let totalFetched = 0;
     let totalInserted = 0;
-    let collectorsOk = 0;
-    let collectorsFailed = 0;
+    const collectorRuns: NonNullable<RunFacts["collectors"]> = [];
 
     if (kind !== "analyze") {
       const collectorIds = await step.do("phase-collecting", async () => {
@@ -123,34 +142,26 @@ export async function executeSignalWorkflowSteps(
           return {
             fetched: results.reduce((s, r) => s + r.fetched, 0),
             inserted: results.reduce((s, r) => s + r.inserted, 0),
-            ok: results.filter((r) => r.status === "ok").length,
-            failed: results.filter((r) => r.status === "error").length,
+            runs: results.map(({ collectorId, status, message }) => ({ collectorId, status, message })),
           };
         });
         totalFetched += batchStats.fetched;
         totalInserted += batchStats.inserted;
-        collectorsOk += batchStats.ok;
-        collectorsFailed += batchStats.failed;
+        collectorRuns.push(...batchStats.runs);
       }
 
       if (kind === "collect") {
-        const summary = `Collected ${totalFetched} items (+${totalInserted} new) from ${collectorsOk} collector(s)${collectorsFailed ? `, ${collectorsFailed} failed` : ""}`;
-        const report = {
-          fetched: totalFetched,
-          inserted: totalInserted,
-          ok: collectorsOk,
-          failed: collectorsFailed,
-          collectors: collectorIds.length,
-        };
-        await step.do("finish-collect", async () => {
+        const { ok, failed } = countRuns(collectorRuns);
+        const summary = `Collected ${totalFetched} items (+${totalInserted} new) from ${ok} source(s)${failed ? `, ${failed} failed` : ""}`;
+        const health = await step.do("finish-collect", async () => {
+          const health = assessRunHealth({ collectors: collectorRuns, silent: await listSilent(repo, collectorRuns) });
           await repo.updateJob(jobId, {
-            status: "completed",
-            phase: "done",
+            ...jobOutcome(health),
             finishedAt: new Date().toISOString(),
             summary,
-            report,
+            report: { fetched: totalFetched, inserted: totalInserted, ok, failed, collectors: collectorIds.length, health },
           });
-          return true;
+          return health;
         });
         return {
           jobId,
@@ -164,228 +175,198 @@ export async function executeSignalWorkflowSteps(
           opportunitiesCount: 0,
           quarantinedCount: 0,
           llmCallsUsed: 0,
+          llmCostUsd: 0,
+          health,
           warnings,
         };
       }
     }
 
     // -------------------------------------------------------------------------
-    // Stage 2: Extract JTBD signal atoms & filter noise in durable chunks of 36
+    // Stage 2: Check the models, then read new items in steps of 40
     // -------------------------------------------------------------------------
     await step.do("phase-extracting", async () => {
       await repo.updateJob(jobId, { phase: "extracting" });
       return true;
     });
+    const preflight = await step.do("llm-preflight", () => checkModels(config, repo));
+    const runConfig = applyPreflight(config, preflight);
+    const llmEnabled = createStageLlmClient(runConfig, "synth").enabled;
+
+    await step.do("requeue-unreviewed", () => requeueUnreviewedItems(repo, createStageLlmClient(runConfig, "extract")));
 
     const maxCalls = config.maxLlmCallsPerRun;
-    const synthProbe = createLlmClient(config, { modelOverride: config.llmSynthModel });
-    const synthReserve = synthProbe.enabled ? Math.min(topClusters * 2 + 2, Math.floor(maxCalls / 2)) : 0;
-    const extractMaxCalls = Math.max(0, maxCalls - synthReserve);
-
-    let llmCallsUsed = 0;
-    let totalExtracted = 0;
-    let totalDiscarded = 0;
-    let totalFallbackItems = 0;
-    let totalLlmBatches = 0;
+    const synthReserve = llmEnabled ? Math.min(MAX_BRIEFS_PER_RUN * 2 + GROUPING_CALLS, Math.floor(maxCalls / 2)) : 0;
+    const modelSwitches = new Set<string>();
+    const extraction = { extracted: 0, discarded: 0, llmBatches: 0, fallbackBatches: 0, fallbackItems: 0 };
 
     for (let chunkIdx = 1; chunkIdx <= MAX_EXTRACT_STEPS; chunkIdx++) {
-      const remainingForExtract = Math.max(0, extractMaxCalls - llmCallsUsed);
       const chunk = await step.do(`extract-chunk-${chunkIdx}`, async () => {
-        const stepBudget = createLlmBudget(remainingForExtract);
-        const extractClient = createLlmClient(config, {
-          modelOverride: config.llmExtractModel,
-          budget: stepBudget,
-          disabled: config.llmExtractMode === "heuristic",
-        });
-        const res = await extractSignals(repo, extractClient, {
+        const budget = await openBudget(runConfig, repo, jobId);
+        const res = await extractSignals(repo, createStageLlmClient(runConfig, "extract", budget), {
           batchLimit: EXTRACT_ITEMS_PER_STEP,
-          llmCallLimit: remainingForExtract,
+          llmCallLimit: Math.max(0, maxCalls - synthReserve - budget.used),
         });
-        return {
-          processed: res.processed,
-          extracted: res.extracted,
-          discarded: res.discarded,
-          llmBatches: res.llmBatches,
-          fallbackItems: res.fallbackItems,
-          callsUsed: stepBudget.used,
-          warnings: res.warnings,
-        };
+        return { ...res, modelSwitches: budget.modelSwitches };
       });
-
-      llmCallsUsed += chunk.callsUsed;
-      totalExtracted += chunk.extracted;
-      totalDiscarded += chunk.discarded;
-      totalLlmBatches += chunk.llmBatches;
-      totalFallbackItems += chunk.fallbackItems;
-      for (const w of chunk.warnings) {
-        if (warnings.length < 15) warnings.push(w);
-      }
+      chunk.modelSwitches.forEach((s) => modelSwitches.add(s));
+      extraction.extracted += chunk.extracted;
+      extraction.discarded += chunk.discarded;
+      extraction.llmBatches += chunk.llmBatches;
+      extraction.fallbackBatches += chunk.fallbackBatches;
+      extraction.fallbackItems += chunk.fallbackItems;
+      addWarnings(warnings, chunk.warnings);
       if (chunk.processed < EXTRACT_ITEMS_PER_STEP) break;
     }
 
-    const extractionMode: "llm" | "heuristic" | "mixed" =
-      totalLlmBatches === 0 ? "heuristic" : totalFallbackItems > 0 ? "mixed" : "llm";
-
     // -------------------------------------------------------------------------
-    // Stage 3 + 3.5: Semantic Embeddings + Cross-Pillar Triangulation + Cluster Audit
+    // Stage 3: Group statements into themes and rank them by evidence
     // -------------------------------------------------------------------------
-    const triStats = await step.do("triangulate", async () => {
+    const themes = await step.do("triangulate", async () => {
       await repo.updateJob(jobId, { phase: "triangulating" });
-      const remaining = Math.max(0, maxCalls - llmCallsUsed);
-      const stepBudget = createLlmBudget(Math.min(remaining, 8));
-      const embedder = createEmbeddingClient(config, { budget: stepBudget });
-      const auditorLlm = createLlmClient(config, {
-        modelOverride: config.llmExtractModel,
-        budget: stepBudget,
-        disabled: config.llmExtractMode === "heuristic",
-      });
+      const budget = await openBudget(runConfig, repo, jobId);
+      const groupingWarnings: string[] = [];
       const clusters = await triangulateSignals(repo, {
-        embedder: embedder.provider === "cloudflare_ai" || remaining >= 4 ? embedder : undefined,
-        auditorLlm: remaining >= 4 ? auditorLlm : undefined,
+        llm: createStageLlmClient(runConfig, "extract", budget),
+        screenLlm: createStageLlmClient(runConfig, "synth", budget),
+        embedder: createEmbeddingClient(runConfig, { budget }),
+        onWarning: (message) => groupingWarnings.push(message),
       });
-      return { clustersCount: clusters.length, callsUsed: stepBudget.used };
+      return { count: clusters.length, modelSwitches: budget.modelSwitches, groupingWarnings };
     });
-    llmCallsUsed += triStats.callsUsed;
+    themes.modelSwitches.forEach((s) => modelSwitches.add(s));
+    addWarnings(warnings, themes.groupingWarnings);
 
     // -------------------------------------------------------------------------
-    // Stage 4: Diverge + Critic Synthesis in durable chunks of 2 per step (longitudinal upsert)
+    // Stage 4: Gate each theme, then write and attack a brief for those that pass
     // -------------------------------------------------------------------------
     await step.do("phase-synthesizing", async () => {
       await repo.updateJob(jobId, { phase: "synthesizing" });
       return true;
     });
 
-    const targetClusters = Math.min(topClusters, triStats.clustersCount);
-    let synthLlmCount = 0;
-    let synthFallbackCount = 0;
-    let quarantinedCount = 0;
-    let cachedCount = 0;
-    let opportunitiesCount = 0;
-
-    for (let offset = 0; offset < targetClusters; offset += SYNTH_CLUSTERS_PER_STEP) {
-      const chunkIdx = Math.floor(offset / SYNTH_CLUSTERS_PER_STEP) + 1;
-      const remainingCalls = Math.max(0, maxCalls - llmCallsUsed);
-      const synthChunk = await step.do(`synthesize-chunk-${chunkIdx}`, async () => {
-        const stepBudget = createLlmBudget(remainingCalls);
-        const synthClient = createLlmClient(config, {
-          modelOverride: config.llmSynthModel,
-          budget: stepBudget,
-        });
-        const criticClient = createLlmClient(config, {
-          modelOverride: config.llmCriticModel,
-          budget: stepBudget,
-        });
-        const res = await synthesizeOpportunitiesDetailed(config, repo, synthClient, {
-          topClusters,
-          criticLlm: criticClient,
-          clusterOffset: offset,
-          clusterCount: SYNTH_CLUSTERS_PER_STEP,
-          replaceExisting: false,
-        });
-        return {
-          savedCount: res.opportunities.length,
-          llmCount: res.llmCount,
-          cachedCount: res.cachedCount,
-          quarantinedCount: res.quarantinedCount,
-          fallbackCount: res.fallbackCount,
-          callsUsed: stepBudget.used,
-          warnings: res.warnings,
-        };
+    const synthesis = { llmCount: 0, failedCount: 0, overBudgetCount: 0, quarantinedCount: 0, cachedCount: 0, firstError: undefined as string | undefined };
+    let briefsByMarket: Record<string, number> = {};
+    for (let offset = 0; offset < themes.count; offset += SYNTH_THEMES_PER_STEP) {
+      const maxBriefs = Math.max(0, MAX_BRIEFS_PER_RUN - synthesis.llmCount - synthesis.failedCount);
+      const chunk = await step.do(`synthesize-chunk-${offset / SYNTH_THEMES_PER_STEP + 1}`, async () => {
+        const budget = await openBudget(runConfig, repo, jobId);
+        const { opportunities: _saved, ...res } = await synthesizeOpportunitiesDetailed(
+          runConfig,
+          repo,
+          createStageLlmClient(runConfig, "synth", budget),
+          {
+            criticLlm: createStageLlmClient(runConfig, "critic", budget),
+            clusterOffset: offset,
+            clusterCount: SYNTH_THEMES_PER_STEP,
+            maxBriefs,
+            briefsByMarket,
+          },
+        );
+        return { ...res, modelSwitches: budget.modelSwitches };
       });
-
-      llmCallsUsed += synthChunk.callsUsed;
-      synthLlmCount += synthChunk.llmCount;
-      synthFallbackCount += synthChunk.fallbackCount;
-      quarantinedCount += synthChunk.quarantinedCount;
-      cachedCount += synthChunk.cachedCount;
-      opportunitiesCount = synthChunk.savedCount;
-      for (const w of synthChunk.warnings) {
-        if (warnings.length < 15) warnings.push(w);
-      }
+      chunk.modelSwitches.forEach((s) => modelSwitches.add(s));
+      synthesis.llmCount += chunk.llmCount;
+      synthesis.failedCount += chunk.failedCount;
+      synthesis.overBudgetCount += chunk.overBudgetCount;
+      synthesis.quarantinedCount += chunk.quarantinedCount;
+      synthesis.cachedCount += chunk.cachedCount;
+      briefsByMarket = chunk.briefsByMarket;
+      if (chunk.failedCount > 0) synthesis.firstError ??= chunk.warnings[0];
+      addWarnings(warnings, chunk.warnings);
     }
 
-    const synthesisMode: "llm" | "dossier_pack" | "mixed" =
-      synthLlmCount === 0 ? "dossier_pack" : synthFallbackCount > 0 ? "mixed" : "llm";
-
     // -------------------------------------------------------------------------
-    // Stage 5: Optional digest webhook + finalize job status in D1
+    // Stage 5: Judge the run, store the result and send the digest
     // -------------------------------------------------------------------------
-    const finalSummary = await step.do("finalize", async () => {
-      const topOpps = await repo.listOpportunities({ limit: 10, status: "visible" });
-      opportunitiesCount = topOpps.length;
+    const final = await step.do("finalize", async () => {
+      const health = assessRunHealth({
+        collectors: collectorRuns,
+        silent: await listSilent(repo, collectorRuns),
+        preflight,
+        modelSwitches: [...modelSwitches],
+        extraction,
+        groupingWarnings: themes.groupingWarnings,
+        synthesis,
+      });
+      const retiredBriefs = health.status === "failed" ? 0 : await repo.quarantineUngradedBriefs(UNGRADED_REASON);
+      const top = await repo.listOpportunities({ limit: 50, status: "visible" });
+      const spent = await repo.getRunSpend(jobId);
 
-      const shouldNotify = kind === "cron_pipeline" ? params.notifyWebhooks ?? true : Boolean(params.notifyWebhooks);
-      if (shouldNotify && topOpps.length > 0) {
-        await sendDigestWebhooks(config, topOpps.slice(0, 5)).catch((error) => {
-          const msg = `Digest webhook failed: ${error instanceof Error ? error.message.slice(0, 200) : String(error)}`;
-          console.warn(`[workflow] ${msg}`);
-          if (warnings.length < 15) warnings.push(msg);
-        });
-      }
-
-      const durationMs = Date.now() - startedMs;
-      const warnSuffix = warnings.length ? ` (${warnings.length} warning(s))` : "";
-      const noiseNote = totalDiscarded > 0 ? ` (${totalDiscarded} noise filtered)` : "";
-      const summary =
-        kind === "analyze"
-          ? `Extracted ${totalExtracted} atoms${noiseNote} → ${triStats.clustersCount} clusters → ${opportunitiesCount} vetted briefs${warnSuffix}`
-          : `+${totalInserted} new signals → ${totalExtracted} atoms${noiseNote} → ${triStats.clustersCount} clusters → ${opportunitiesCount} vetted briefs in ${(durationMs / 1000).toFixed(1)}s${warnSuffix}`;
-
-      const compactReport = {
-        durationMs,
-        totalFetched,
-        totalInserted,
-        collectorsOk,
-        collectorsFailed,
-        extractedCount: totalExtracted,
-        discardedCount: totalDiscarded,
-        extractionMode,
-        clustersCount: triStats.clustersCount,
-        opportunitiesCount,
-        quarantinedCount,
-        cachedSynthesisCount: cachedCount,
-        synthesisMode,
-        llm: {
-          extractModel: config.llmExtractMode === "heuristic" ? "deterministic-heuristic" : config.llmExtractModel,
-          synthModel: synthProbe.enabled ? config.llmSynthModel : "dossier_pack",
-          criticModel: synthProbe.enabled ? config.llmCriticModel : "offline-rubric",
-          embedModel: config.workersAi ? "cloudflare_ai/@cf/baai/bge-base-en-v1.5" : config.llmEmbedModel || "tfidf-lexical",
-          callsUsed: llmCallsUsed,
-          maxCalls,
-        },
-        warnings,
-        topOpportunities: topOpps.map((o) => ({
-          id: o.id,
-          title: o.title,
-          convictionScore: o.convictionScore,
-          businessType: o.businessType,
-          synthesisMode: o.synthesisMode,
-        })),
-      };
-
+      const summary = summarizeRun({
+        inserted: kind === "analyze" ? null : totalInserted,
+        extracted: extraction.extracted,
+        discarded: extraction.discarded,
+        themes: themes.count,
+        written: synthesis.llmCount,
+        visible: top.length,
+        costUsd: spent.costUsd,
+        health,
+      });
       await repo.updateJob(jobId, {
-        status: "completed",
-        phase: "done",
+        ...jobOutcome(health),
         finishedAt: new Date().toISOString(),
         summary,
-        report: compactReport,
+        report: {
+          durationMs: Date.now() - startedMs,
+          totalFetched,
+          totalInserted,
+          collectorsOk: countRuns(collectorRuns).ok,
+          collectorsFailed: countRuns(collectorRuns).failed,
+          extractedCount: extraction.extracted,
+          discardedCount: extraction.discarded,
+          extractionMode: extraction.llmBatches === 0 ? "heuristic" : extraction.fallbackItems > 0 ? "mixed" : "llm",
+          clustersCount: themes.count,
+          opportunitiesCount: top.length,
+          quarantinedCount: synthesis.quarantinedCount,
+          cachedSynthesisCount: synthesis.cachedCount,
+          briefsWritten: synthesis.llmCount,
+          synthesisFailedCount: synthesis.failedCount,
+          retiredBriefs,
+          health,
+          llm: {
+            extractModel: createStageLlmClient(runConfig, "extract").model,
+            synthModel: llmEnabled ? runConfig.llmSynthModel : "dossier_pack",
+            criticModel: llmEnabled ? runConfig.llmCriticModel : "offline-rubric",
+            embedModel: config.workersAi ? "cloudflare_ai/@cf/baai/bge-base-en-v1.5" : config.llmEmbedModel || "tfidf-lexical",
+            callsUsed: spent.calls,
+            maxCalls,
+            costUsd: Math.round(spent.costUsd * 10_000) / 10_000,
+            maxCostUsd: config.maxLlmCostPerRunUsd,
+          },
+          warnings,
+          topOpportunities: top.slice(0, 10).map((o) => ({
+            id: o.id,
+            title: o.title,
+            convictionScore: o.convictionScore,
+            businessType: o.businessType,
+            synthesisMode: o.synthesisMode,
+          })),
+        },
       });
-
-      return summary;
+      return { summary, health, spent, visible: top.length };
     });
+
+    // A step of its own, after the result is stored: when storing fails and is repeated, nobody gets the digest twice
+    if (kind === "cron_pipeline" ? params.notifyWebhooks ?? true : params.notifyWebhooks) {
+      const warning = await step.do("notify", () => sendDigest(config, repo, jobId));
+      if (warning) addWarnings(warnings, [warning]);
+    }
 
     return {
       jobId,
       kind,
-      summary: finalSummary,
+      summary: final.summary,
       totalFetched,
       totalInserted,
-      extractedCount: totalExtracted,
-      discardedCount: totalDiscarded,
-      clustersCount: triStats.clustersCount,
-      opportunitiesCount,
-      quarantinedCount,
-      llmCallsUsed,
+      extractedCount: extraction.extracted,
+      discardedCount: extraction.discarded,
+      clustersCount: themes.count,
+      opportunitiesCount: final.visible,
+      quarantinedCount: synthesis.quarantinedCount,
+      llmCallsUsed: final.spent.calls,
+      llmCostUsd: final.spent.costUsd,
+      health: final.health,
       warnings,
     };
   } catch (error) {
@@ -401,6 +382,31 @@ export async function executeSignalWorkflowSteps(
     throw error;
   }
 }
+
+/** Never throws, because a repeated step would send the digest again. Returns what went wrong, which is added to the job's report as well. */
+async function sendDigest(config: AppConfig, repo: SignalRepository, jobId: string): Promise<string | null> {
+  try {
+    await sendDigestWebhooks(config, await repo.listOpportunities({ limit: 5, status: "visible" }));
+    return null;
+  } catch (error) {
+    const warning = `Digest webhook failed: ${error instanceof Error ? error.message.slice(0, 200) : String(error)}`;
+    console.warn(`[workflow] ${warning}`);
+    const report = (await repo.getJob(jobId).catch(() => undefined))?.report as { warnings?: string[] } | null | undefined;
+    if (report) await repo.updateJob(jobId, { report: { ...report, warnings: [...(report.warnings ?? []), warning] } }).catch(() => {});
+    return warning;
+  }
+}
+
+function addWarnings(warnings: string[], more: string[]): void {
+  warnings.push(...more.slice(0, Math.max(0, 15 - warnings.length)));
+}
+
+function countRuns(runs: NonNullable<RunFacts["collectors"]>): { ok: number; failed: number } {
+  return { ok: runs.filter((r) => r.status === "ok").length, failed: runs.filter((r) => r.status === "error").length };
+}
+
+const listSilent = (repo: SignalRepository, runs: NonNullable<RunFacts["collectors"]>) =>
+  repo.listSilentCollectors(runs.filter((r) => r.status !== "skipped").map((r) => r.collectorId));
 
 /**
  * Cloudflare Workers `JobBackend` backed by D1 (`pipeline_jobs`) + Cloudflare Workflows (`env.SIGNAL_PIPELINE`).

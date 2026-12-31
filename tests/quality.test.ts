@@ -4,9 +4,9 @@ import { createSqliteDriver, openDatabase } from "../src/db/client.js";
 import { SignalRepository } from "../src/db/repository.js";
 import { createLlmClient } from "../src/llm/provider.js";
 import { extractSignals } from "../src/pipeline/extractor.js";
-import { computeOfflineConviction, synthesizeOpportunities } from "../src/pipeline/synthesizer.js";
+import { synthesizeOpportunitiesDetailed } from "../src/pipeline/synthesizer.js";
 import { triangulateSignals } from "../src/pipeline/triangulator.js";
-import type { RawItemInput, SignalAtomRecord, SignalVector, TriangulatedCluster } from "../src/types.js";
+import type { RawItemInput } from "../src/types.js";
 import { classifyIndustry } from "../src/utils/text.js";
 
 const AUTO = "Logistics, Mobility & Automotive";
@@ -235,19 +235,22 @@ describe("Anti-boilerplate triangulation", () => {
     }
   });
 
-  it("still clusters genuinely converging multi-pillar signals and keeps high conviction for them", async () => {
+  // This mix used to score 80+: variety of sources was mistaken for demand
+  it("quarantines two complaints joined to a job ad and a regulation, and says what is missing", async () => {
     const repo = new SignalRepository(createSqliteDriver(openDatabase(":memory:")));
+    const complaint = (externalId: string, title: string, body: string): RawItemInput => ({
+      source: "reddit_arctic_shift",
+      externalId,
+      pillar: "1_direct_pain",
+      defaultVectors: ["pain_friction"],
+      title,
+      body,
+      url: `https://reddit.com/${externalId}`,
+      industryHint: "Fintech, Tax & Accounting",
+    });
     await repo.insertRawItems([
-      {
-        source: "reddit_arctic_shift",
-        externalId: "q1",
-        pillar: "1_direct_pain",
-        defaultVectors: ["pain_friction"],
-        title: "QuickBooks raised prices again and invoice reconciliation is a nightmare",
-        body: "Paying too much for QuickBooks and still doing manual invoice reconciliation in Excel every week.",
-        url: "https://reddit.com/q1",
-        industryHint: "Fintech, Tax & Accounting",
-      },
+      complaint("q1", "QuickBooks raised prices again and invoice reconciliation is a nightmare", "Paying too much for QuickBooks and still doing manual invoice reconciliation in Excel every week."),
+      complaint("q4", "Invoice reconciliation in QuickBooks is broken", "We cannot trust the invoice reconciliation in QuickBooks, so we repeat it in Excel every month."),
       {
         source: "ats_job_boards",
         externalId: "q2",
@@ -273,103 +276,12 @@ describe("Anti-boilerplate triangulation", () => {
     const config = { ...loadConfig(), llmProvider: "none" as const, serperApiKey: undefined };
     const llm = createLlmClient(config);
     await extractSignals(repo, llm);
-    const clusters = await triangulateSignals(repo);
-    expect(clusters[0].pillarCount).toBeGreaterThanOrEqual(3);
-    expect(clusters[0].title).toMatch(/QuickBooks/);
-    const dossiers = await synthesizeOpportunities(config, repo, llm);
-    expect(dossiers[0].convictionScore).toBeGreaterThanOrEqual(80);
-  });
-});
-
-function fakeAtom(id: number, vector: SignalVector, source: string, pillar = "1_direct_pain"): SignalAtomRecord {
-  return {
-    id,
-    rawItemId: id,
-    source,
-    pillar: pillar as SignalAtomRecord["pillar"],
-    signalVector: vector,
-    summary: `atom ${id}`,
-    quoteEvidence: "q",
-    personaIcp: "p",
-    industry: "AI, DevTools & Cloud Infra",
-    businessModelFit: "DevTool",
-    incumbentOrTool: "None",
-    keywords: ["k"],
-    urgencyScore: 3,
-    confidence: 0.65,
-    sourceUrl: `https://example.com/${id}`,
-    publishedAt: "2026-12-01",
-    extractionMode: "heuristic",
-    createdAt: "2026-12-01",
-  };
-}
-
-function fakeCluster(atoms: SignalAtomRecord[]): TriangulatedCluster {
-  const pillars = [...new Set(atoms.map((a) => a.pillar))];
-  const vectors = [...new Set(atoms.map((a) => a.signalVector))];
-  return {
-    id: 1,
-    slug: "c",
-    title: "c",
-    themeSummary: "",
-    industries: ["AI, DevTools & Cloud Infra"],
-    pillars,
-    vectors,
-    pillarCount: pillars.length,
-    vectorCount: vectors.length,
-    atomCount: atoms.length,
-    triangulationScore: 100,
-    topKeywords: [],
-    atomIds: atoms.map((a) => a.id),
-    atoms,
-    createdAt: "",
-    updatedAt: "",
-  };
-}
-
-describe("Calibrated offline conviction", () => {
-  it("caps clusters with zero pain_friction AND zero willingness_to_pay below 75", () => {
-    const atoms = [
-      fakeAtom(1, "capability_enabler", "github_signals", "3_dev_friction"),
-      fakeAtom(2, "capability_enabler", "huggingface_trending", "3_dev_friction"),
-      fakeAtom(3, "timing_trigger", "federal_register", "6_regulatory_legal"),
-      fakeAtom(4, "timing_trigger", "polymarket", "12_events_monitors"),
-      fakeAtom(5, "market_saturation", "producthunt_launches", "3_dev_friction"),
-      fakeAtom(6, "capability_enabler", "arxiv", "11_science_patents"),
-    ];
-    expect(computeOfflineConviction(fakeCluster(atoms), atoms)).toBeLessThan(75);
-  });
-
-  it("penalizes thin 2-atom clusters", () => {
-    const atoms = [
-      fakeAtom(1, "pain_friction", "reddit_arctic_shift", "1_direct_pain"),
-      fakeAtom(2, "willingness_to_pay", "remoteok_jobs", "5_hiring_freelance"),
-    ];
-    expect(computeOfflineConviction(fakeCluster(atoms), atoms)).toBeLessThan(70);
-  });
-
-  it("penalizes single-vector saturation", () => {
-    const saturated = [
-      fakeAtom(1, "willingness_to_pay", "remoteok_jobs", "5_hiring_freelance"),
-      fakeAtom(2, "willingness_to_pay", "arbeitnow_jobs", "5_hiring_freelance"),
-      fakeAtom(3, "willingness_to_pay", "ats_job_boards", "5_hiring_freelance"),
-      fakeAtom(4, "willingness_to_pay", "remoteok_jobs", "5_hiring_freelance"),
-      fakeAtom(5, "willingness_to_pay", "remoteok_jobs", "5_hiring_freelance"),
-      fakeAtom(6, "capability_enabler", "nih_reporter", "11_science_patents"),
-    ];
-    expect(computeOfflineConviction(fakeCluster(saturated), saturated)).toBeLessThan(70);
-  });
-
-  it("reserves 80+ for genuine Pain × WTP × Trigger convergence across pillars", () => {
-    const atoms = [
-      fakeAtom(1, "pain_friction", "reddit_arctic_shift", "1_direct_pain"),
-      fakeAtom(2, "pain_friction", "apple_appstore_reviews", "2_review_mining"),
-      fakeAtom(3, "willingness_to_pay", "ats_job_boards", "5_hiring_freelance"),
-      fakeAtom(4, "timing_trigger", "federal_register", "6_regulatory_legal"),
-      fakeAtom(5, "willingness_to_pay", "sam_gov", "7_procurement_rfps"),
-    ];
-    const score = computeOfflineConviction(fakeCluster(atoms), atoms);
-    expect(score).toBeGreaterThanOrEqual(80);
-    expect(score).toBeLessThanOrEqual(92);
+    await triangulateSignals(repo);
+    const result = await synthesizeOpportunitiesDetailed(config, repo, llm);
+    expect(result.opportunities).toEqual([]);
+    const [lead] = await repo.listOpportunities({ status: "quarantined" });
+    expect((await clusterSources(repo))[0].atoms.map((a) => a.source).sort()).toEqual(["ats_job_boards", "federal_register", "reddit_arctic_shift", "reddit_arctic_shift"]);
+    expect(lead.title).toMatch(/^QuickBooks: /);
+    expect(lead.quarantineReason).toMatch(/^Not enough evidence: Only 2 of 3 different people/);
   });
 });

@@ -49,10 +49,10 @@ export const fredMacroCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — direct public FRED CSV endpoints (no key needed; covers weekly EIN business formations + sector wages)",
     description: "Computes recent trend deltas on US new business formations (EINs), wage inflation, e-commerce share, healthcare, logistics & construction",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
-  async collect({ config }) {
+  async collect({ config, reportIssue }) {
     const items: RawItemInput[] = [];
 
     await mapWithConcurrency(FRED_SERIES, 3, async (series) => {
@@ -95,8 +95,8 @@ export const fredMacroCollector: Collector = {
           industryHint: series.industry,
           metadata: { seriesId: series.id, latest: latest.val, momPct, yoyPct, date: latest.date },
         });
-      } catch {
-        // Ignore single series outage
+      } catch (error) {
+        reportIssue(error);
       }
     });
 
@@ -112,10 +112,10 @@ export const blsLaborCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — official keyless BLS Public API v2",
     description: "Tracks official US CPI inflation and sector employment metrics showing where labor pressure drives automation",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
-  async collect({ config }) {
+  async collect({ config, reportIssue }) {
     const series = [
       { id: "CUUR0000SA0", label: "US Consumer Price Index (All Urban Consumers)", industry: "Cross-Industry / General" },
       { id: "CES6054000001", label: "US Professional & Technical Services Employment", industry: "SMB & B2B Operations" },
@@ -153,8 +153,8 @@ export const blsLaborCollector: Collector = {
           industryHint: s.industry,
           metadata: { seriesId: s.id, latest: curVal, prev: prevVal, diffPct },
         });
-      } catch {
-        // Resilient per series
+      } catch (error) {
+        reportIssue(error);
       }
     }
 

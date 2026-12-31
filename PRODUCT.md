@@ -12,11 +12,11 @@ Primary user: a solo builder / indie founder hunting for their next viable produ
 
 ## Product Purpose
 
-Signal Radar continuously aggregates live real-world signals across 12 independent context pillars, extracts structured signal atoms across 5 vectors, triangulates cross-pillar convergence into clusters, checks launch saturation, and produces ranked Opportunity Dossiers (via optional LLM synthesis or $0 deterministic evidence dossiers with ready-to-paste AI Prompt Packs). Success means a solo founder can open the dashboard, immediately understand what every number, score, stage, and label means without decoding internal jargon, judge whether an opportunity is backed by real evidence, and leave with a concrete direction or Prompt Pack.
+Signal Radar collects what people say about products they pay for, checks every quote against its source, groups statements about the same specific problem, tests how well the demand is proven, and produces ranked Opportunity Dossiers that a critic has tried to destroy. Problems with proven demand are also handed to a research pipeline over MCP (`docs/PIPELINE.md`). Success means a solo founder can open the dashboard, immediately understand what every number, score, stage, and label means without decoding internal jargon, judge whether an opportunity is backed by real evidence, and leave with a concrete direction or Prompt Pack.
 
 ## Positioning
 
-Cross-vector triangulation across 12 orthogonal live data pillars (community pain, marketplace reviews, dev friction, commercial demand, hiring spend, regulatory filings, government RFPs, corporate capital, civic complaints, macro formation, science/patents, and event/pricing monitors) running out of the box at $0/month with zero API keys, spanning any business model (not only SaaS), and anchored in verbatim source receipts and saturation checks instead of generic AI-brainstormed ideas.
+Evidence before ideas: different people with verbatim, checked quotes, and proof that money changes hands, instead of generic AI-brainstormed ideas. The default sources are places where customers speak (public idea boards, reviews of paid apps, product forums, marketplaces); the other pillars (hiring, regulatory filings, government RFPs, corporate capital, civic complaints, macro, science/patents) are context that can be switched on. Collecting works without API keys; reading, grouping and writing need one LLM key, about $1 per run.
 
 ## Operating Context
 
@@ -30,14 +30,16 @@ Cross-vector triangulation across 12 orthogonal live data pillars (community pai
 
 - **Deployment constraint (confirmed):** Keep single-file Hono / Cloudflare Workers compatibility with no extra frontend build pipeline, and preserve all existing REST APIs, actions, and underlying features (Opportunities, Clusters, Signals, Sources & Collectors, Custom Watchlists, pipeline run triggers, Markdown export, Prompt Pack copy/view, and single-collector triggers).
 - **Domain mechanics to represent accurately:**
-  - **4-stage pipeline:** Raw Signals → Signal Atoms → Triangulated Clusters → Opportunity Dossiers.
+  - **4-stage pipeline:** Raw Signals → Signal Atoms → Triangulated Clusters (one specific shared problem each) → Opportunity Dossiers.
   - **12 Context Pillars:** `1_direct_pain` through `12_events_monitors` (metadata from `PILLAR_META` in `src/types.ts`).
   - **5 Signal Vectors:** `pain_friction` (Active Pain), `willingness_to_pay` (Willingness to Pay), `timing_trigger` (Timing / Trigger), `capability_enabler` (Capability Enabler), `market_saturation` (Market Saturation).
-  - **Triangulation Score:** Weighted score rewarding independent pillars (+18 each), distinct sources (+6 each), distinct vectors (+14 each), volume (up to +18), urgency (+4 × avg), and cross-vector bonuses (Pain+WTP +16, Pain+Trigger +12, Pain+Enabler +12, 3+ vector convergence +14); penalized (×0.4) for saturation-only clusters.
-  - **Conviction Score (0–100):** Evidence-capped confidence score (max ceiling 92; capped at ≤72 when both Pain and WTP are missing, ≤82 when one is missing, ≤68 for 1 pillar, ≤70 for 1 source, ≤66 for ≤2 signals).
+  - **Demand Evidence score (0–100):** money (35), people (30; 5 votes count as one person), share of unhappy paying customers (15), recency (10), independent places (10). Rules in `src/pipeline/evidence.ts`.
+  - **Evidence checks:** at least 3 people, money level 3 of 5, newest customer statement within 180 days, one shared problem, not already being solved by the vendor, solvable by someone else, not in an excluded domain. A problem that passes all of them is a "proven problem", even when the idea written for it was rejected. A check that no model has made yet is shown as "Not checked" and counts as not passed.
+  - **Theme score (Triangulation Score):** the evidence score, lowered when the items may not describe one problem, when only the vendor can solve it, or when it merely annoys people.
+  - **Conviction Score (0–100):** the critic's six axes, never higher than the Demand Evidence score. The critic's named reason decides whether an idea is quarantined; the score ranks the rest, with a floor of 40.
   - **Urgency Score (1–5):** Signal-level urgency rating on extracted atoms.
   - **Collector cost tiers:** `$0 Zero-Key` (`free_no_key`), `$0 Free Key` (`free_key`), `Micro PAYG ($1–$5)` (`micro_payg`).
-  - **Synthesis modes:** `llm` (AI Synthesized) vs `dossier_pack` ($0 Evidence Dossier + Prompt Pack).
+  - **Synthesis modes:** `llm` (AI Synthesized) vs `dossier_pack` (Evidence Only: a lead with checked quotes and a Prompt Pack, but no idea).
 - **Open decision (user skipped terminology question):** Exact balance between replacing internal terms with plain English vs keeping original terms verbatim; per the user's brief ("half the times I don't know what I'm looking at so add question marks and stuff so I can see what something means"), pair clear plain-English framing with accessible `?` explanations for every domain term, score, and pipeline stage.
 
 ## Brand Commitments
@@ -49,7 +51,7 @@ Cross-vector triangulation across 12 orthogonal live data pillars (community pai
 
 - Local SQLite database at `data/signal-radar.db` with 1,127 raw items, 1,127 extracted signal atoms, 25 triangulated clusters, 10 LLM-synthesized opportunity dossiers, 4 watch targets, and 88 collector runs.
 - Exported Markdown report at `exports/opportunities-2026-12-13.md`.
-- Research and collector catalogs at `docs/sources-catalog.json` and `docs/dynamic-context-atlas.md`.
+- Pipeline rules, reasons and studies at `docs/PIPELINE.md`; research and collector catalogs at `docs/sources-catalog.json` and `docs/dynamic-context-atlas.md`.
 - Do not fabricate opportunities, scores, metrics, or source receipts; all dashboard data comes from live API responses.
 
 ## Product Principles

@@ -40,7 +40,7 @@ export const polymarketOddsCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — unauthenticated Polymarket Gamma REST API (strict macro/policy/tech filter)",
     description: "Real-money probabilities strictly filtered to tariffs, regulations, macro events, AI milestones, and industry shocks",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -105,7 +105,7 @@ export const kalshiMarketsCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — unauthenticated Kalshi Public Trade API v2 (strict econ/tech/policy filter)",
     description: "Regulated US prediction markets filtered strictly to CPI, Fed rates, regulation, energy & tech catalysts",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -159,7 +159,7 @@ export const websiteChangeMonitorCollector: Collector = {
     enabledByDefault: true,
   },
   isConfigured: () => true,
-  async collect({ config, repo }) {
+  async collect({ config, repo, reportIssue }) {
     await repo.ensureWatchTargets(
       config.watchPages.map((p) => ({ kind: "pricing_page", label: p.label, target: p.url })),
     );
@@ -196,8 +196,8 @@ export const websiteChangeMonitorCollector: Collector = {
           });
         }
         await repo.updateWatchSnapshot(t.id, hash, excerpt);
-      } catch {
-        // Ignore single page fetch failure
+      } catch (error) {
+        reportIssue(error);
       }
     });
 

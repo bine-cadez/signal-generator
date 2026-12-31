@@ -16,7 +16,7 @@ export const githubSignalsCollector: Collector = {
     enabledByDefault: true,
   },
   isConfigured: () => true,
-  async collect({ config, maxItems }) {
+  async collect({ config, maxItems, reportIssue }) {
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
     };
@@ -27,9 +27,10 @@ export const githubSignalsCollector: Collector = {
     const items: RawItemInput[] = [];
     const third = Math.max(4, Math.ceil(maxItems / 3));
 
-    // 1. High-reaction open feature requests / pain issues (skip language-spec stdlib bikesheds)
+    // 1. Open requests of the last 180 days that many people voted for
     try {
-      const issueUrl = `https://api.github.com/search/issues?q=is:open+is:issue+reactions:>70+-repo:rust-lang/rust+-repo:python/cpython+-repo:golang/go&sort=updated&order=desc&per_page=${third}`;
+      const recent = new Date(Date.now() - 180 * 86400_000).toISOString().slice(0, 10);
+      const issueUrl = `https://api.github.com/search/issues?q=is:open+is:issue+reactions:>25+created:>${recent}+-repo:rust-lang/rust+-repo:python/cpython+-repo:golang/go&sort=reactions&order=desc&per_page=${third}`;
       const issueData = await fetchJson<{
         items?: Array<{
           id: number;
@@ -38,7 +39,7 @@ export const githubSignalsCollector: Collector = {
           html_url: string;
           comments?: number;
           reactions?: { total_count?: number; "+1"?: number };
-          updated_at?: string;
+          created_at?: string;
           user?: { login?: string };
           repository_url?: string;
         }>;
@@ -56,14 +57,14 @@ export const githubSignalsCollector: Collector = {
           body: truncate(stripHtml(issue.body || issue.title), 2500),
           url: issue.html_url,
           author: issue.user?.login,
-          publishedAt: issue.updated_at,
+          publishedAt: issue.created_at,
           engagementScore: plusOnes + (issue.comments ?? 0) * 1.5,
           industryHint: "AI, DevTools & Cloud Infra",
-          metadata: { repo: repoName, reactions: plusOnes, comments: issue.comments, kind: "issue" },
+          metadata: { repo: repoName, votes: plusOnes, thread: `github:${issue.id}`, comments: issue.comments, kind: "issue" },
         });
       }
-    } catch {
-      // Rate limit resilience
+    } catch (error) {
+      reportIssue(error);
     }
 
     // 2. Newly created repos gaining rapid stars (capability enablers)
@@ -95,11 +96,11 @@ export const githubSignalsCollector: Collector = {
           publishedAt: r.created_at,
           engagementScore: (r.stargazers_count ?? 0) / 10,
           industryHint: "AI, DevTools & Cloud Infra",
-          metadata: { stars: r.stargazers_count, language: r.language, topics: r.topics, kind: "rising_repo" },
+          metadata: { stars: r.stargazers_count, language: r.language, topics: r.topics, kind: "rising_repo", speaker: "observer" },
         });
       }
-    } catch {
-      // Rate limit resilience
+    } catch (error) {
+      reportIssue(error);
     }
 
     // 3. Popular abandoned OSS repos (proven demand, stale maintenance -> managed SaaS / modern fork wedge)
@@ -127,18 +128,17 @@ export const githubSignalsCollector: Collector = {
           source: "github_signals",
           externalId: `abandoned:${r.id}`,
           pillar: "3_dev_friction",
-          defaultVectors: ["pain_friction", "willingness_to_pay"],
+          defaultVectors: ["market_saturation"],
           title: `[Abandoned OSS ⭐${r.stargazers_count ?? 0} | ${r.open_issues_count ?? 0} open issues] ${r.full_name}`,
-          body: `${r.description}. Last pushed: ${(r.pushed_at || "").slice(0, 10)}. ${r.open_issues_count ?? 0} unresolved issues with ${(r.stargazers_count ?? 0).toLocaleString()} stars — proven user demand lacking active maintenance. Topics: ${(r.topics ?? []).join(", ")}.`,
+          body: `${r.description}. Last pushed: ${(r.pushed_at || "").slice(0, 10)}. ${r.open_issues_count ?? 0} open issues, ${(r.stargazers_count ?? 0).toLocaleString()} stars. Topics: ${(r.topics ?? []).join(", ")}.`,
           url: r.html_url,
-          publishedAt: r.pushed_at,
           engagementScore: Math.min(80, Math.log10(Math.max(100, r.stargazers_count ?? 100)) * 14 + Math.min(25, (r.open_issues_count ?? 0) / 8)),
           industryHint: "AI, DevTools & Cloud Infra",
-          metadata: { stars: r.stargazers_count, openIssues: r.open_issues_count, pushedAt: r.pushed_at, kind: "abandoned_oss" },
+          metadata: { stars: r.stargazers_count, openIssues: r.open_issues_count, pushedAt: r.pushed_at, kind: "abandoned_oss", speaker: "observer" },
         });
       }
-    } catch {
-      // Rate limit resilience
+    } catch (error) {
+      reportIssue(error);
     }
 
     return items.slice(0, maxItems);
@@ -218,7 +218,7 @@ export const huggingFaceCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — public Hugging Face Hub REST API",
     description: "Tracks newly trending open models & interactive Spaces — shows what workflows just became 100x cheaper to automate",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config, maxItems }) {
@@ -297,7 +297,7 @@ export const npmVelocityCollector: Collector = {
     costTier: "free_no_key",
     estimatedCostNote: "$0 — public npm Downloads API",
     description: "Measures real weekly engineering adoption of emerging SDKs (MCP, AI agents, n8n, Supabase, Stripe, Playwright)",
-    enabledByDefault: true,
+    enabledByDefault: false,
   },
   isConfigured: () => true,
   async collect({ config }) {
