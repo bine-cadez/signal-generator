@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS market_products (
   url TEXT NOT NULL,
   category TEXT,
   price_from REAL,
+  price_100_users REAL,
   currency TEXT,
   period TEXT,
   pricing TEXT NOT NULL,

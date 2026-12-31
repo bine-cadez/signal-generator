@@ -237,7 +237,10 @@ describe("writing briefs", () => {
 describe("competing products", () => {
   const search = (paymentAmount: number) => (url: string) => {
     if (url.includes("/addons?")) return jsonResponse({ _embedded: { addons: [{ key: "rival" }] } });
-    if (url.endsWith("/addons/rival/pricing/cloud/live")) return jsonResponse({ items: [{ amount: paymentAmount, monthsValid: 1 }] });
+    if (url.endsWith("/addons/rival/pricing/cloud/live")) {
+      const price = (unitCount: number, monthsValid: number, amount: number) => ({ unitCount, monthsValid, amount });
+      return jsonResponse({ items: [price(10, 1, paymentAmount), price(10, 12, paymentAmount * 10), price(100, 12, paymentAmount * 150)] });
+    }
     if (url.endsWith("/addons/rival")) {
       return jsonResponse({ name: "Rival Export", tagLine: "Exports every hour", _links: { alternate: { href: "/apps/9/rival" } }, _embedded: { reviews: { averageStars: 4.5, count: 60 }, distribution: { totalInstalls: 2000 } } });
     }
@@ -248,7 +251,7 @@ describe("competing products", () => {
     const repo = await repoWithTheme(reviews(6), marketProduct({ pricing: "freemium" }));
     const llm = stubLlm({ attack: () => critique({ sameJob: ["M1", "M9"], tarpitCheck: "A rival exists." }) }, search(12));
     const { brief } = await writeBriefs(repo);
-    expect(llm.calls[0].user).toContain('[M1] Rival Export (atlassian): from 12 USD per month, no free plan; 4.5 stars from 60 reviews; 2,000 installs\n     In their words: "Exports every hour"');
+    expect(llm.calls[0].user).toContain('[M1] Rival Export (atlassian): from 12 USD per month for the smallest team, 1,800 USD per year for 100 users, no free plan; 4.5 stars from 60 reviews; 2,000 installs\n     In their words: "Exports every hour"');
     expect(brief.evidence?.moneyLevel).toBe(5);
     expect(brief.scorecard?.wtpProof).toBe(9);
     expect(brief.namedCompetitors?.[0]).toBe("Rival Export");

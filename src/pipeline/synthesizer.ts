@@ -310,7 +310,7 @@ Rules:
 1. Find the one specific problem that most of these people share, and cite at least ${MIN_VOICES} different people for it. ${VOTES_PER_VOICE} votes on a request count as one person.
 2. There are only two reasons to stop: fewer than ${MIN_VOICES} people share a problem ("no_shared_problem"), or only the vendor can solve it ("only_vendor"). Bad support, billing mistakes and outages belong to the second: doing those better means running the whole product better, which is not a product idea. Then fill in "noIdeaKind" and "noIdeaReason" and set the other fields to null.
 3. Use only the evidence. Put the ids behind each claim in "citations". Add no prices, numbers or facts from memory. If you name a competitor from memory, write "(from memory)" after it.
-4. The idea has to fit the founder in the pack and be sellable within ${lens.maxMvpWeeks} weeks. Its price follows from what buyers pay for the closest product in the pack, even when that is outside the price range the founder prefers.
+4. The idea has to fit the founder in the pack and be sellable within ${lens.maxMvpWeeks} weeks. Its price follows from what buyers pay for the closest product in the pack, even when that is outside the price range the founder prefers. The lowest price of an app is for its smallest customers: where the pack also gives the price for 100 users, name your price for both sizes.
 5. Products that already do this job are competitors, not a reason to stop: they show that people pay. Pick an angle they leave open, and say in "difference" what a buyer gets from you and not from them, by id. "Cheaper", "simpler" or "with AI" is not enough. If you see no difference, say so there.
 6. Write short, specific sentences without marketing language.
 
@@ -327,7 +327,7 @@ Return JSON:
   "targetCustomer": "who pays, as narrowly as the evidence allows",
   "proposedWedgeMvp": "the smallest version someone would pay for",
   "difference": "what buyers get here that the products in the pack do not give them",
-  "monetizationModel": "price and unit, the price in the pack that it follows from, and how many customers bring in 1,000 a month",
+  "monetizationModel": "price and unit, the price in the pack that it follows from, and how many customers bring in 1,000 a month, for both team sizes where the pack gives both",
   "distributionChannel": "where the first 10 buyers are and how to reach them",
   "namedCompetitors": ["products that do this today"],
   "alternativeWedges": [{"title": "...", "businessType": "...", "angle": "a clearly different way to serve the same people", "mvp": "..."}],
@@ -661,7 +661,7 @@ function buildEvidenceLinks(pack: EvidencePack): OpportunityDossier["evidenceLin
       vector: atom.signalVector,
     })),
     ...[...pack.products, ...pack.matches].map(({ ref, product }) => ({
-      title: `[${ref}] ${truncate(describeProduct(product), 200)}`,
+      title: `[${ref}] ${truncate(describeProduct(product), 280)}`,
       url: product.url,
       pillar: "2_review_mining" as const,
       vector: "willingness_to_pay" as const,

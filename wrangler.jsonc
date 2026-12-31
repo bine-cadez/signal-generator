@@ -47,7 +47,7 @@
   //   OPENROUTER_API_KEY, DASHBOARD_PASSWORD, GITHUB_TOKEN, SERPER_API_KEY, APIFY_TOKEN, DISCORD_WEBHOOK_URL, etc.
   "vars": {
     "DASHBOARD_USER": "admin",
-    "CRON_SCHEDULE": "0 8 * * 1,3,5",
+    "CRON_SCHEDULE": "0 8 * * MON,WED,FRI", // shown by /api/health; the trigger is under "triggers"
     "MAX_ITEMS_PER_COLLECTOR": "25",
     "LLM_PROVIDER": "openrouter",
     "LLM_EXTRACT_MODEL": "anthropic/claude-haiku-5.5",

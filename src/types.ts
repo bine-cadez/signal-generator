@@ -169,8 +169,10 @@ export interface MarketProduct {
   category?: string;
   /** Lowest paid price shown. */
   priceFrom: number | null;
+  /** What 100 users pay per year, where the marketplace lists prices by team size. The lowest price there is for 10 or 15 users. */
+  price100Users?: number | null;
   currency: string | null;
-  period: "month" | "year" | "once" | null;
+  period: "month" | "user_month" | "year" | "once" | null;
   pricing: PricingModel;
   rating: number | null;
   reviewCount: number;

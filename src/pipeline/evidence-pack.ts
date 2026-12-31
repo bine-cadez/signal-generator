@@ -44,10 +44,13 @@ export function formatPrice(p: MarketProduct): string {
   if (p.pricing === "free") return "free";
   if (p.pricing === "unknown") return "price unknown";
   if (p.priceFrom === null) return p.pricing === "freemium" ? "free version plus paid plans, prices not shown" : "has paid plans, price not shown";
-  const amount = `${p.priceFrom} ${p.currency ?? ""}`.trim();
-  const period = p.period === "month" ? " per month" : p.period === "year" ? " per year" : p.period === "once" ? " once" : "";
-  return `from ${amount}${period}${p.pricing === "freemium" ? ", has a free plan" : ", no free plan"}`;
+  const currency = p.currency ? ` ${p.currency}` : "";
+  const period = p.period ? PERIOD_LABEL[p.period] : "";
+  const forTeams = p.price100Users ? ` for the smallest team, ${p.price100Users.toLocaleString("en-US")}${currency} per year for 100 users` : "";
+  return `from ${p.priceFrom}${currency}${period}${forTeams}${p.pricing === "freemium" ? ", has a free plan" : ", no free plan"}`;
 }
+
+const PERIOD_LABEL = { month: " per month", user_month: " per user and month", year: " per year", once: " once" } as const;
 
 export function describeProduct(p: MarketProduct): string {
   const rating =

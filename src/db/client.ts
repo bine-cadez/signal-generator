@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { SqlDriver, SqlParam, SqlRunResult, SqlStatement } from "./driver.js";
-import { SCHEMA_SQL } from "./schema.js";
+import { ADDED_COLUMNS, SCHEMA_SQL } from "./schema.js";
 
 const require = createRequire(import.meta.url);
 const sqlite = require("node:sqlite") as typeof import("node:sqlite");
@@ -41,6 +41,8 @@ function upgradeExistingSchema(db: DatabaseSync): void {
   addColumnIfMissing(db, "clusters", "coherence_score", "REAL NOT NULL DEFAULT 4.0");
   addColumnIfMissing(db, "clusters", "coherence_note", "TEXT");
   addColumnIfMissing(db, "clusters", "cluster_hash", "TEXT");
+
+  for (const { table, column, type } of ADDED_COLUMNS) addColumnIfMissing(db, table, column, type);
 
   // Upgrade v1 opportunities table (which had ON DELETE CASCADE on cluster_id) to v2 longitudinal table
   const oppCols = getTableColumns(db, "opportunities");

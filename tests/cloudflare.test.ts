@@ -116,6 +116,33 @@ describe("Cloudflare D1 adapter + durable Workflows", () => {
     expect(sql(migration("0003_evidence.sql")).split("; ").map((x) => x.replace(/;$/, ""))).toEqual(EVIDENCE_TABLES.map(sql));
   });
 
+  it("adds a column that a table got later, and copes with another request that adds it at the same time", async () => {
+    const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+    const sqlite = new DatabaseSync(":memory:");
+    const evidence = readFileSync(new URL("../migrations/0003_evidence.sql", import.meta.url), "utf8");
+    for (const name of ["0001_init.sql", "0002_quality_engine.sql"]) sqlite.exec(readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
+    sqlite.exec(evidence.replace(/^ *price_100_users REAL,\n/m, ""));
+    sqlite.exec("INSERT INTO market_products (anchor, observed_on, marketplace, name, url, pricing, review_count, unhappy_count) VALUES ('old', '2026-12-31', 'atlassian', 'Old', 'https://x', 'paid', 9, 1)");
+
+    const { d1 } = createFakeD1(sqlite);
+    const prepare = d1.prepare.bind(d1);
+    d1.prepare = (query) => {
+      if (query.startsWith("ALTER TABLE")) sqlite.exec(query); // the other request is faster
+      return prepare(query);
+    };
+    const repo = new SignalRepository(await openD1(d1));
+    await repo.saveMarketProducts([marketProduct({ price100Users: 1800 })]);
+    const prices = (await repo.listPaidProducts({})).map((p) => [p.name, p.price100Users]);
+    expect(Object.fromEntries(prices)).toEqual({ Old: null, "Timesheets for Jira": 1800 });
+  });
+
+  it("shows the schedule that Cloudflare really uses", () => {
+    const wrangler = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+    const trigger = wrangler.match(/"crons": \["([^"]+)"\]/)?.[1];
+    expect(trigger).toBe("0 8 * * MON,WED,FRI");
+    expect(wrangler.match(/"CRON_SCHEDULE": "([^"]+)"/)?.[1]).toBe(trigger);
+  });
+
   it("runs durable multi-step Workflow analyze pipeline end-to-end and persists job state in D1", async () => {
     const { d1 } = createFakeD1();
     const repo = new SignalRepository(createD1Driver(d1));

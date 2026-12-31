@@ -91,7 +91,7 @@ Use null as problemId for a new problem. "speaker" is customer, vendor or unknow
 
 ## What to do
 1. List the products, plugins, scripts, templates, services and built-in features that do this job. Include the free ones, and what a general AI assistant or an automation tool can do in under an hour.
-2. For each one, note the price today, the number of reviews or installs, the date of its last release and what its unhappy customers say. Link every fact.
+2. For each one, note the price today for a typical buyer (for 100 users where it depends on the team size), the number of reviews or installs, the date of its last release and what its unhappy customers say. Link every fact.
 3. Read the changelogs, roadmaps and idea boards of the platform and of the main products for the last 90 days. Did anybody ship or announce this?
 4. Where the radar rejected an idea of its own, check whether its reason is true.
 
@@ -127,7 +127,7 @@ Prefer problems where money already changes hands, and places where buyers alrea
 - Buyer: who pays, and the moment they start looking
 - First version: what it does, and what it leaves out
 - Difference: what these buyers cannot get from the named alternatives
-- Price and unit, next to the price of the closest alternative
+- Price and unit, next to the price of the closest alternative for the same team size
 - First 10 customers: named places or lists, and how to reach the people there
 - What must be true: the 3 assumptions that end the idea if they are wrong
 - Evidence: the quotes and links it rests on
@@ -144,7 +144,7 @@ Below the cards, list the ideas you struck out, with the reason in a few words.`
 
 ## What to do for each idea
 1. Demand: how many buyers can you count? Use installs, reviews, votes and members of the places where they are, not market reports.
-2. Willingness to pay: what do these buyers pay today for the closest thing? The proof ranks like this: they pay for this exact job, they pay for something close, they spend hours on it, they say that they would pay, they complain. People overstate what they would pay by about 21% on average, so lower such prices.
+2. Willingness to pay: what do these buyers pay today for the closest thing? Look up the price for a typical buyer; the lowest price is for the smallest team. The proof ranks like this: they pay for this exact job, they pay for something close, they spend hours on it, they say that they would pay, they complain. People overstate what they would pay by about 21% on average, so lower such prices.
 3. Acquisition: name the first two channels, and what one customer costs there in money and in hours.
 4. Calculate how many customers the founder's income goal needs, what share of the countable buyers that is, and how many months it takes. Give a low, a middle and a high case.
 5. Grade the ten criteria below as strong, medium, weak or unknown, with one linked fact each.

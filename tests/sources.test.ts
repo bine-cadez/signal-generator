@@ -176,6 +176,14 @@ describe("what a source reports", () => {
     expect(await collectIdeas(memoryRepo())).toMatchObject({ status: "ok", message: expect.stringMatching(/^HTTP 403/) });
   });
 
+  it("fails when it only stored products and could not read what anybody says", async () => {
+    const lookup = (url: string) => jsonResponse({ results: new URL(url).searchParams.get("id")!.split(",").map((id) => ({ trackId: Number(id) })) });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.includes("/customerreviews/") ? jsonResponse({}, 403) : lookup(url))));
+    const [result] = await runCollectors(offlineConfig(), memoryRepo(), { collectorIds: ["apple_appstore_reviews"] });
+    expect(result).toMatchObject({ status: "error", inserted: 0, message: expect.stringMatching(/^12 requests failed, for example: HTTP 403/) });
+    expect(result.fetched).toBe(12);
+  });
+
   it("leaves out statements without a readable date, because nobody can say whether they are current", async () => {
     const review = (id: number, created?: string) => ({ id, score: 1, created, body: "The extension stopped working with the last update and support does not answer anybody." });
     vi.stubGlobal("fetch", vi.fn(async (url: string) => jsonResponse({ results: url.includes("todoist") ? [review(1, daysAgo(3)), review(2), review(3, "soon")] : [] })));

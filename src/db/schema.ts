@@ -1,6 +1,7 @@
 /**
  * Tables for graded evidence, paid products and research results. Same SQL as `migrations/0003_evidence.sql`.
- * They only add tables, so the Worker can create them on an existing D1 database by itself.
+ * They only add tables, so the Worker can create them on an existing D1 database by itself. A new column goes in here, in the
+ * migration and in ADDED_COLUMNS.
  */
 export const EVIDENCE_TABLES: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS atom_evidence (
@@ -42,6 +43,7 @@ export const EVIDENCE_TABLES: readonly string[] = [
     url TEXT NOT NULL,
     category TEXT,
     price_from REAL,
+    price_100_users REAL,
     currency TEXT,
     period TEXT,
     pricing TEXT NOT NULL,
@@ -63,6 +65,9 @@ export const EVIDENCE_TABLES: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_stage_results_key ON stage_results(opportunity_key, id)`,
 ];
+
+/** Columns that these tables got later. A database that was created before gets them when it is opened. */
+export const ADDED_COLUMNS = [{ table: "market_products", column: "price_100_users", type: "REAL" }] as const;
 
 /**
  * Shared SQLite / Cloudflare D1 schema (matches the files in `migrations/`).

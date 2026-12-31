@@ -123,7 +123,7 @@ npx wrangler secret put DISCORD_WEBHOOK_URL   # or TELEGRAM_BOT_TOKEN + TELEGRAM
 npm run cf:deploy
 ```
 
-**Updating an existing deployment:** just deploy. The Worker adds the new tables itself on its first request. Do not run step 3 when `npx wrangler d1 migrations list signal-radar --remote` shows migrations as pending although their tables exist: 0002 would fail on columns that are already there. After the first successful run, old ideas whose evidence was never checked move to quarantine; you can restore them. Shortlisted and dismissed ideas stay as they are.
+**Updating an existing deployment:** just deploy. The Worker adds new tables and columns itself on its first request. Do not run step 3 when `npx wrangler d1 migrations list signal-radar --remote` shows migrations as pending although their tables exist: 0002 would fail on columns that are already there. After the first successful run, old ideas whose evidence was never checked move to quarantine; you can restore them. Shortlisted and dismissed ideas stay as they are.
 
 Some sites answer an ordinary server but not Cloudflare: in December 2026 this was true for the App Store, Stack Exchange, SEC and OpenAlex. Run the radar on a server or your own computer if you need them. The dashboard and `npm run doctor` show which sources return nothing, and why.
 

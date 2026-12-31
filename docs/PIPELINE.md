@@ -79,7 +79,7 @@ None of this shows that a pipeline of language models finds businesses that work
 
 - Of about 14,800 startups with verified revenue, 68% have earned less than $1,000 in total and 5% more than $100,000 ([TrustMRR](https://trustmrr.com/stats), December 2026).
 - The median Shopify app earned an estimated $725 a month in 2021, the average one $20,037 ([Spur-i-t](https://spur-i-t.com/blog/shopify-app-store-analysis-2021/)).
-- At the prices that are common for small marketplace apps, $1,000 a month takes 100 to 200 paying customers.
+- Jira and Confluence apps cost far more than their lowest price suggests, because that price is for 10 or 15 users. Among 18 small apps that we checked on 31 December 2026, the middle one cost $860 a year for 100 users, but $129 for 15. At those prices, $1,000 a month takes about 14 customers of the larger size or 93 of the smaller, before the marketplace's share. The evidence pack shows both prices.
 
 ## Limits
 
@@ -90,4 +90,4 @@ None of this shows that a pipeline of language models finds businesses that work
 - The sources lean towards software with public idea boards: Jira, Asana, n8n, Glide, Coda, Ghost and others. Add your own forums as watch targets to move the focus.
 - **Requests** on the idea boards are read again, so their votes and their state stay right: Jira's in every run, on other boards three per run. GitHub issues are not, so a closed one keeps counting until it is too old.
 - One run groups the newest 4,000 statements of the last 365 days, and warns when there are more.
-- Verdicts near the floor change between runs. In a test, the same idea scored 42, 39 and 41.
+- **The verdict on an idea is one model's opinion.** On 31 December 2026, 8 problems were judged in more than one run: 6 of them got an idea accepted in one run and rejected in another, although the scores moved by 11 points at most. The problems are far more stable: 12 of the 13 that the first live run found proven were also proven in a separate run on another machine. So start from `list_problems`, and let stage 2 settle whether a rejection is right.

@@ -131,6 +131,8 @@ export async function runCollectors(
       await repo.updateRequests(collected.filter((i) => i.metadata?.votes !== undefined && !Number.isNaN(age(i))));
       const inserted = await repo.insertRawItems(items);
       const fetched = items.length + productCount;
+      // Some sources of statements also store products. Those must not hide that nobody's words could be read
+      const found = sourceRole(collector.descriptor.id) === "people" ? items.length : fetched;
       const message = [
         ...(issues.length > 0 ? [issues.length === 1 ? issues[0] : `${issues.length} requests failed, for example: ${issues[0]}`] : []),
         ...(undated > 0 ? [`${undated} of ${collected.length} items left out because they have no readable date`] : []),
@@ -138,7 +140,7 @@ export async function runCollectors(
       const result: CollectorRunResult = {
         collectorId: collector.descriptor.id,
         pillar: collector.descriptor.pillar,
-        status: fetched === 0 && message ? "error" : "ok",
+        status: found === 0 && message ? "error" : "ok",
         fetched,
         inserted,
         durationMs: Date.now() - start,

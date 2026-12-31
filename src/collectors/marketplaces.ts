@@ -107,15 +107,23 @@ interface AtlassianAddon {
 interface AtlassianPrice {
   amount?: number;
   monthsValid?: number;
+  /** The team size that this price is for. */
+  unitCount?: number;
 }
 
-/** Apps that are free for 10 users list their first paid tier only as a yearly price. */
-function lowestAtlassianPrice(prices: AtlassianPrice[]): Pick<MarketProduct, "priceFrom" | "currency" | "period" | "pricing"> {
-  const paid = (months: number) => prices.filter((p) => p.monthsValid === months && (p.amount ?? 0) > 0).map((p) => p.amount!);
-  const [amounts, period] = paid(1).length > 0 ? [paid(1), "month" as const] : [paid(12), "year" as const];
+/**
+ * The lowest price, which is for 10 or 15 users, and the price for 100 users. Among 39 apps in December 2026 the second was
+ * 7 to 74 times the first, so the lowest price alone makes every idea for this marketplace look tiny.
+ * Apps that are free for 10 users list their first paid size only as a yearly price.
+ */
+function atlassianPrices(prices: AtlassianPrice[]): Pick<MarketProduct, "priceFrom" | "price100Users" | "currency" | "period" | "pricing"> {
+  const paid = (months: number) => prices.filter((p) => p.monthsValid === months && (p.amount ?? 0) > 0);
+  const [listed, period] = paid(1).length > 0 ? [paid(1), "month" as const] : [paid(12), "year" as const];
+  const amounts = listed.map((p) => p.amount!);
   const hasFreeTier = prices.some((p) => p.amount === 0);
   return {
     priceFrom: amounts.length > 0 ? Math.min(...amounts) : null,
+    price100Users: paid(12).find((p) => p.unitCount === 100)?.amount ?? null,
     currency: amounts.length > 0 ? "USD" : null,
     period: amounts.length > 0 ? period : null,
     pricing: amounts.length === 0 ? (hasFreeTier ? "free" : "unlisted") : hasFreeTier ? "freemium" : "paid",
@@ -125,7 +133,7 @@ function lowestAtlassianPrice(prices: AtlassianPrice[]): Pick<MarketProduct, "pr
 const atlassianUrl = (addon: AtlassianAddon) =>
   `${ATLASSIAN}${addon._links?.alternate?.href?.replace(/\?.*$/, "") ?? `/search?query=${encodeURIComponent(addon.name ?? "")}`}`;
 
-/** Rating, installs and lowest price of one app. Lists report 0 stars for most apps, so each app has to be asked for itself. */
+/** Rating, installs and prices of one app. Lists report 0 stars for most apps, so each app has to be asked for itself. */
 async function fetchAtlassianProduct(key: string, userAgent: string): Promise<MarketProduct> {
   const path = `${ATLASSIAN}/rest/2/addons/${encodeURIComponent(key)}`;
   const [app, prices] = await Promise.all([
@@ -141,7 +149,7 @@ async function fetchAtlassianProduct(key: string, userAgent: string): Promise<Ma
     url: atlassianUrl(app),
     about: app.tagLine || app.summary,
     category: app._embedded?.categories?.[0]?.name,
-    ...lowestAtlassianPrice(prices.items ?? []),
+    ...atlassianPrices(prices.items ?? []),
     rating,
     reviewCount,
     unhappyCount: minUnhappyReviewers(rating, reviewCount),

@@ -854,10 +854,10 @@ export class SignalRepository {
     await this.db.batch(
       products.map((p) => ({
         sql: `INSERT OR REPLACE INTO market_products
-          (anchor, observed_on, marketplace, name, url, category, price_from, currency, period, pricing, rating, review_count, unhappy_count, installs)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (anchor, observed_on, marketplace, name, url, category, price_from, price_100_users, currency, period, pricing, rating, review_count, unhappy_count, installs)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         params: [
-          p.anchor, p.observedOn, p.marketplace, p.name, p.url, p.category ?? null, p.priceFrom, p.currency, p.period,
+          p.anchor, p.observedOn, p.marketplace, p.name, p.url, p.category ?? null, p.priceFrom, p.price100Users ?? null, p.currency, p.period,
           p.pricing, p.rating, p.reviewCount, p.unhappyCount, p.installs,
         ],
       })),
@@ -1442,6 +1442,7 @@ function mapPaidProduct(r: Record<string, unknown>): PaidProduct {
     url: String(r.url),
     category: r.category ? String(r.category) : undefined,
     priceFrom: number(r.price_from),
+    price100Users: number(r.price_100_users),
     currency: r.currency ? String(r.currency) : null,
     period: r.period ? (String(r.period) as MarketProduct["period"]) : null,
     pricing: String(r.pricing) as PricingModel,
