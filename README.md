@@ -43,6 +43,23 @@ npm run dev         # Open interactive dashboard at http://localhost:3847
 
 ---
 
+## MCP Server (Claude, Cursor & other agents)
+
+The app serves an MCP endpoint (Streamable HTTP, stateless) at `/mcp`, on both Node and Cloudflare Workers:
+
+```bash
+claude mcp add --transport http signal-radar http://localhost:3847/mcp
+# With DASHBOARD_PASSWORD set:
+claude mcp add --transport http signal-radar https://<your-host>/mcp --header "Authorization: Bearer <password>"
+```
+
+- **Read:** `get_overview`, `list_opportunities`, `get_opportunity`, `search_signals`, `list_clusters`, `list_sources`, `get_idea_lens`, `export_markdown`, `list_watch_targets`
+- **Write:** `add_watch_target`, `delete_watch_target`
+
+Pipeline runs are not exposed, so an agent cannot trigger LLM spend. The endpoint uses the same auth as the dashboard: without `DASHBOARD_PASSWORD` it is open to anyone who can reach the server. Clients must be able to send a custom header; OAuth is not supported.
+
+---
+
 ## Optional Upgrades (Zero $30–$50 Subscriptions)
 
 Copy `.env.example` to `.env` and enable only what you want:

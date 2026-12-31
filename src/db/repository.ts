@@ -360,6 +360,11 @@ export class SignalRepository {
     return row ? mapOpportunity(row) : null;
   }
 
+  async getOpportunityById(id: number): Promise<OpportunityDossier | null> {
+    const row = await this.db.get<Record<string, unknown>>("SELECT * FROM opportunities WHERE id = ?", [id]);
+    return row ? mapOpportunity(row) : null;
+  }
+
   async listOpportunitiesByKeys(keys: string[]): Promise<Map<string, OpportunityDossier>> {
     const out = new Map<string, OpportunityDossier>();
     if (keys.length === 0) return out;

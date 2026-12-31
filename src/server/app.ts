@@ -17,9 +17,10 @@ import {
   type PillarId,
   type TriangulatedCluster,
 } from "../types.js";
-import { checkPublicHttpUrlResolved } from "../utils/net.js";
 import { renderDashboardHtml } from "../web/dashboard.js";
+import { handleMcpRequest } from "./mcp.js";
 import { dashboardAuth, isAuthorizedHeader } from "./security.js";
+import { WatchTargetSchema, createWatchTarget } from "./watch-targets.js";
 
 export type JobKind = "collect" | "analyze" | "pipeline" | "cron_pipeline";
 export type JobPhase = "queued" | PipelinePhase;
@@ -85,14 +86,6 @@ export interface CreateAppOptions {
   /** Runtime label exposed in authenticated /api/health (e.g. "cloudflare-workers" | "node"). */
   runtime?: string;
 }
-
-const URL_TARGET_KINDS = new Set(["pricing_page", "rss_feed", "discourse_forum"]);
-
-const WatchTargetSchema = z.object({
-  kind: z.enum(["pricing_page", "rss_feed", "discourse_forum", "subreddit", "ats_company"]),
-  label: z.string().trim().min(1).max(120),
-  target: z.string().trim().min(1).max(500),
-});
 
 const OpportunityStatusSchema = z.object({
   status: z.enum(["active", "shortlisted", "dismissed", "quarantined"]),
@@ -360,7 +353,7 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
     });
   });
 
-  app.get("/api/overview", async (c) => {
+  async function getOverview() {
     const [stats, snap, overrides] = await Promise.all([
       repo.getOverviewStats(),
       backend.getSnapshot(),
@@ -369,7 +362,7 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
     const clients = createStageLlmClients(config);
     const catalog = getCollectorCatalog(config, overrides);
     const configuredCount = catalog.filter((x) => x.configured && x.enabled).length;
-    return c.json({
+    return {
       ...stats,
       pillars: PILLAR_META,
       collectors: {
@@ -392,10 +385,12 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
       currentJob: publicJob(snap.currentJob),
       lastJob: publicJob(snap.lastJob),
       lastRunAt: state.lastReport?.finishedAt ?? snap.lastJob?.finishedAt ?? null,
-    });
-  });
+    };
+  }
 
-  app.get("/api/sources", async (c) => {
+  app.get("/api/overview", async (c) => c.json(await getOverview()));
+
+  async function getSources() {
     const [overrides, latestRuns, yieldStats] = await Promise.all([
       repo.getCollectorOverrides(),
       repo.getLatestCollectorRuns(),
@@ -404,15 +399,17 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
     const catalog = getCollectorCatalog(config, overrides);
     const runs = new Map(latestRuns.map((r) => [r.collectorId, r]));
     const yields = new Map(yieldStats.map((y) => [y.source, y]));
-    return c.json({
+    return {
       pillars: PILLAR_META,
       sources: catalog.map((s) => ({
         ...s,
         lastRun: runs.get(s.id) ?? null,
         yieldStat: yields.get(s.id) ?? null,
       })),
-    });
-  });
+    };
+  }
+
+  app.get("/api/sources", async (c) => c.json(await getSources()));
 
   app.patch("/api/sources/:id", async (c) => {
     const collectorId = c.req.param("id");
@@ -509,30 +506,9 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
     if (!parsed.success) {
       return c.json({ error: parsed.error.flatten() }, 400);
     }
-    const { kind, label } = parsed.data;
-    let target = parsed.data.target;
-
-    if (URL_TARGET_KINDS.has(kind)) {
-      // SSRF protection: server-side fetches must only ever reach public http(s) hosts
-      const check = await checkPublicHttpUrlResolved(target);
-      if (!check.ok) {
-        return c.json({ error: `Rejected target URL: ${check.reason}` }, 400);
-      }
-      target = check.url.toString();
-    } else if (kind === "subreddit") {
-      target = target.replace(/^\/?r\//i, "");
-      if (!/^[A-Za-z0-9_]{2,32}$/.test(target)) {
-        return c.json({ error: "Subreddit must be 2-32 letters, digits or underscores (e.g. plumbing)" }, 400);
-      }
-    } else if (kind === "ats_company") {
-      if (!/^(greenhouse|lever|ashby):[A-Za-z0-9._-]{1,100}$/i.test(target)) {
-        return c.json({ error: "ATS target must look like greenhouse:slug, lever:slug or ashby:slug" }, 400);
-      }
-      target = target.replace(/^(\w+):/, (_m, ats: string) => `${ats.toLowerCase()}:`);
-    }
-
-    const created = await repo.addWatchTarget(kind, label, target);
-    return c.json({ target: created }, 201);
+    const created = await createWatchTarget(repo, parsed.data);
+    if (!created.ok) return c.json({ error: created.error }, 400);
+    return c.json({ target: created.target }, 201);
   });
 
   app.delete("/api/watch-targets/:id", async (c) => {
@@ -548,6 +524,11 @@ export function createApp(config: AppConfig, repo: SignalRepository, options: Cr
   app.post("/api/run/collect", (c) => handleRun(c, "collect"));
   app.post("/api/run/analyze", (c) => handleRun(c, "analyze"));
   app.post("/api/run/pipeline", (c) => handleRun(c, "pipeline"));
+
+  // ---------------------------------------------------------------------------
+  // MCP (Streamable HTTP) for AI agents; behind the same auth as everything else
+  // ---------------------------------------------------------------------------
+  app.all("/mcp", (c) => handleMcpRequest(c, { config, repo, getOverview, getSources }));
 
   return { app, state, launchJob: launchJobInProcess };
 }
